@@ -304,10 +304,13 @@ transcript では同じ内容が `toolUseResult` に入る。
 
 | フィールド | 型 | 説明 |
 |-----------|----|------|
-| `source` | string | `startup` / `resume` / `clear` 等 |
+| `source` | string | `SessionStart` の開始方法。`startup` / `resume` / `clear` / `compact` / `fork` |
 | `model` | string | 使用モデル ID |
 | `agent_type` | string | サブエージェントとして起動した場合のみ |
-| `reason` | string | `SessionEnd` の終了理由 |
+| `reason` | string | `SessionEnd` の終了理由。`clear` / `resume` / `logout` / `prompt_input_exit` / `other` |
+
+> `resume` / `compact` の `SessionStart` は元の `session_id` のまま発火する。session 数を行数で数えないこと
+> (`docs/spec/usage-jsonl-events.md` の「`session_start` 注意」を参照)。
 
 ### `PreCompact` / `PostCompact`
 

@@ -34,7 +34,7 @@
 - Overview: `model_distribution` (Issue #106 / v0.8.0〜)
 - Sessions: `session_stats` (Issue #114 / v0.8.1〜) — 5 sub-field
   (`total_sessions` / `resume_count` / `resume_rate` / `compact_count` / `permission_prompt_count`)
-  はすべて period 内集計。
+  はすべて period 内集計。session の数え方は [`session_stats`](#session_stats-issue-148-v085) を参照。
 
 ### 全期間 (period 不変) scope (7 field)
 
@@ -605,6 +605,7 @@ panel が消費する。
 compact_start のみで session_start が無い orphan session_id は histogram から
 **除外** (= 0 bucket への混入を避ける) するが、`worst_sessions` には載せる。
 histogram の 0 bucket 分母を「実観測 session 数」に揃えるため。
+4 bucket の合計は `period=all` の `session_stats.total_sessions` と一致する。
 
 ### worst_sessions
 
@@ -815,6 +816,67 @@ Surface ページ「Hibernating skills」panel が消費する。
 aggregator は `now: datetime | None = None` キーワード引数を受け、`None` 時
 `datetime.now(timezone.utc)` 既定。
 
+## `session_stats` (Issue #148, v0.8.5〜)
+
+Overview の KPI (sessions / resume rate / compactions / permission gate) が使う集計。
+`reports/summary.py` も同じ数え方をする (`analyzer.session.count_sessions` を共用)。
+
+### 形
+
+```json
+{
+  "session_stats": {
+    "total_sessions": 860,
+    "resume_count": 34,
+    "resume_rate": 0.0395,
+    "compact_count": 12,
+    "permission_prompt_count": 178
+  }
+}
+```
+
+### field の意味
+
+`session_start` は 1 つの session で複数回記録される (`resume` / `compact` は `session_id` を
+引き継ぐ。`usage-jsonl-events.md` の「`session_start` 注意」を参照)。
+そのため session に関する 3 field は、行数ではなく一意な `session_id` で数える。
+
+| field | 意味 | v0.8.4 まで |
+|---|---|---|
+| `total_sessions` | `session_start` を観測した session の数 | `session_start` の行数 |
+| `resume_count` | `source="resume"` の `session_start` が 1 回以上ある session の数 | `source="resume"` の行数 |
+| `resume_rate` | `resume_count / total_sessions` (0〜1)。`total_sessions` が 0 なら `0.0` | 行数どうしの比 |
+| `compact_count` | `compact_start` の件数。session 単位ではなく発生回数 | 同じ |
+| `permission_prompt_count` | 承認待ち `notification` の件数。session 単位ではなく発生回数 | 同じ |
+
+- `session_id` が空の `session_start` は数えない
+- `session_start` を一度も観測していない session は数えない (`compact_density` の
+  histogram、`session_breakdown` と同じ)
+
+### period 指定時の数え方
+
+`total_sessions` は「period 内に event が 1 件以上あり、`session_start` を観測した session」の数。
+`session_start` 自体は period より前でもよい。
+
+| period より前 | period 内 | `total_sessions` | `resume_count` |
+|---|---|---|---|
+| `startup` | `resume` (何回でも) | 1 | 1 |
+| `startup` | compact (`compact_start`、`source="compact"`) のみ | 1 | 0 |
+| `startup` | `session_start` 以外の event のみ | 1 | 0 |
+| `startup` → `resume` | `resume` 以外の event のみ | 1 | 0 |
+| `startup` → `resume` | なし | 0 | 0 |
+
+period 内の `session_start` だけを数えない理由: period をまたいで続く session が
+`session_breakdown` には出るのに `total_sessions` から漏れ、件数が食い違うため。
+この定義では `session_breakdown` に出る session は必ず `total_sessions` に含まれる。
+
+### 他の panel の件数との関係
+
+- `compact_density.histogram` の合計は、`period=all` の `total_sessions` と一致する。
+  histogram は常に全期間なので、period を指定すると一致しない
+- `session_breakdown` の行数は `total_sessions` 以下になる。`assistant_usage` の無い session を
+  除外し、`TOP_N_SESSIONS` 件で打ち切るため
+
 ## `session_breakdown` (Issue #99 / v0.8.0〜)
 
 session 単位の token / cost / model 内訳 / service_tier / skill 件数 /
@@ -894,8 +956,9 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 ### period 連動 (Issue #85)
 
 - period="7d" / "30d" / "90d" / "all" に応じて **rolling window で切られた
-  events から集計**。cutoff 外の `session_start` を持つ session は
-  `session_breakdown` から消える
+  events から集計**。period 内に `assistant_usage` の無い session は
+  `session_breakdown` から消える。`session_start` が cutoff より前でも、
+  period 内に `assistant_usage` があれば残る
 - drift guard: `tests/test_dashboard_sessions_api.py::TestSessionBreakdown::test_session_breakdown_period_split`
 
 ### Active session の disposition
@@ -912,9 +975,8 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
   `/api/data` / `export_html` / live SSE / `build_demo_fixture.py` /
   `build_surface_fixture.py` の **すべての消費者に透過に効く**
 - footer / header の `total_sessions` (= `session_stats.total_sessions`) は
-  **unfilter 観測総数** であり empty session も含む。これは別経路 (raw
-  events から `session_start` event を直接 count) で、本除外の影響を
-  受けない
+  **観測総数** であり empty session も含む。これは別経路
+  (`analyzer.session.count_sessions`) で、本除外の影響を受けない
 - period 適用との合成: period filter 後の `period_events` 上で
   `assistant_usage` 0 件なら除外される (= 「period 内の意味あるアクティ
   ビティ」が exclusion の単位)。session_start が pre-cutoff、in-period に
