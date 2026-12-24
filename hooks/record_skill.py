@@ -97,10 +97,12 @@ def _handle_post_tool_use_failure(data: dict) -> None:
 _SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][\w\-]*")
 
 DEDUP_WINDOW_SECONDS = 5
-_DEDUP_TAIL_BYTES = 16384
+# submit と expansion の間に別 session の Stop が assistant_usage をまとめて追記する。
+# 16 KiB では足りない (実データの 1 回分は最大約 270 KB)。
+_DEDUP_TAIL_BYTES = 512 * 1024
 
 
-def _read_recent_events_tail() -> list[dict]:
+def _read_recent_slash_commands() -> list[dict]:
     if not DATA_FILE.exists():
         return []
     try:
@@ -114,8 +116,7 @@ def _read_recent_events_tail() -> list[dict]:
         return []
     events = []
     for line in tail.splitlines():
-        line = line.strip()
-        if not line:
+        if '"user_slash_command"' not in line:
             continue
         try:
             events.append(json.loads(line))
@@ -132,6 +133,11 @@ def _seconds_between(event: dict, other: dict) -> float:
     return abs(delta.total_seconds())
 
 
+def _is_same_command(submitted: str, expanded: str) -> bool:
+    """`/name` と打つと expansion 側だけ `/plugin:name` に解決されることがある。"""
+    return expanded == submitted or expanded.endswith(":" + submitted.removeprefix("/"))
+
+
 def _is_same_invocation(event: dict, recorded: dict) -> bool:
     """1 回の起動を submit / expansion の両 hook が観測したものか。
     同じ hook 同士は連打 (別々の起動) なので一致させない。
@@ -140,18 +146,35 @@ def _is_same_invocation(event: dict, recorded: dict) -> bool:
         return False
     if recorded.get("session_id") != event["session_id"]:
         return False
-    if (recorded.get("source") == "submit") == (event["source"] == "submit"):
+    is_submit = event["source"] == "submit"
+    if (recorded.get("source") == "submit") == is_submit:
         return False
-    if recorded.get("skill") != event["skill"]:
+    # `/a /b` は 1 つの prompt_id で expansion が複数回発火するため、
+    # prompt_id が一致していてもコマンド名の照合は省けない。
+    submitted, expanded = (event, recorded) if is_submit else (recorded, event)
+    if not _is_same_command(submitted.get("skill", ""), expanded.get("skill", "")):
         return False
+    if event.get("prompt_id") and recorded.get("prompt_id"):
+        return event["prompt_id"] == recorded["prompt_id"]
     return _seconds_between(event, recorded) <= DEDUP_WINDOW_SECONDS
 
 
-def _record_slash_command(event: dict) -> None:
+def _record_slash_command(command: str, source: str, data: dict) -> None:
+    event = {
+        "event_type": "user_slash_command",
+        "skill": command,
+        "args": "",
+        "source": source,
+        "project": _project_from_cwd(data.get("cwd", "")),
+        "session_id": data.get("session_id", ""),
+        "timestamp": _now_iso(),
+    }
+    if data.get("prompt_id"):
+        event["prompt_id"] = data["prompt_id"]
     append_event_unless(
         DATA_FILE,
         event,
-        lambda: any(_is_same_invocation(event, ev) for ev in _read_recent_events_tail()),
+        lambda: any(_is_same_invocation(event, ev) for ev in _read_recent_slash_commands()),
     )
 
 
@@ -164,16 +187,7 @@ def _handle_user_prompt_expansion(data: dict) -> None:
     command = raw_name if raw_name.startswith("/") else "/" + raw_name
     if command in BUILTIN_COMMANDS:
         return
-    event = {
-        "event_type": "user_slash_command",
-        "skill": command,
-        "args": "",
-        "source": "expansion",
-        "project": _project_from_cwd(data.get("cwd", "")),
-        "session_id": data.get("session_id", ""),
-        "timestamp": _now_iso(),
-    }
-    _record_slash_command(event)
+    _record_slash_command(command, "expansion", data)
 
 
 def _handle_user_prompt_submit(data: dict) -> None:
@@ -189,16 +203,7 @@ def _handle_user_prompt_submit(data: dict) -> None:
         command = token
     if command in BUILTIN_COMMANDS:
         return
-    event = {
-        "event_type": "user_slash_command",
-        "skill": command,
-        "args": "",
-        "source": "submit",
-        "project": _project_from_cwd(data.get("cwd", "")),
-        "session_id": data.get("session_id", ""),
-        "timestamp": _now_iso(),
-    }
-    _record_slash_command(event)
+    _record_slash_command(command, "submit", data)
 
 
 def main() -> None:
