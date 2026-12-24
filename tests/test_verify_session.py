@@ -553,6 +553,35 @@ class TestEventsHooksCouldNotRecord:
         )
         assert [a["missing_count"] for a in alerts] == [1]
 
+    def test_first_recorded_tool_does_not_hide_a_later_miss(self, tmp_path):
+        """transcript は呼び出し時刻、usage は完了後の時刻なので、最初の記録自身が基準より前になる"""
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("assistant", [{**make_skill_block("a"), "id": "t1"}], "2026-03-01T10:00:00.000Z"),
+                self._row("assistant", [{**make_skill_block("b"), "id": "t2"}], "2026-03-01T10:01:00.000Z"),
+            ],
+            [self._usage("skill_tool", "2026-03-01T10:00:02+00:00", tool_use_id="t1")],
+        )
+        assert [(a["missing_types"], a["missing_count"]) for a in alerts] == [(["skill_tool"], 1)]
+
+    def test_agent_running_across_the_first_record_does_not_hide_a_later_miss(self, tmp_path):
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("assistant", [
+                    {**make_task_block("Plan"), "id": "unrecorded-before-start"},
+                    {**make_task_block("Plan"), "id": "running"},
+                ], "2026-03-01T10:00:10.000Z"),
+                self._row("assistant", [{**make_task_block("Plan"), "id": "lost"}], "2026-03-01T10:03:00.000Z"),
+            ],
+            [
+                self._usage("session_start", "2026-03-01T10:01:00+00:00"),
+                self._usage("subagent_start", "2026-03-01T10:02:10+00:00", tool_use_id="running"),
+            ],
+        )
+        assert [(a["missing_types"], a["missing_count"]) for a in alerts] == [(["subagent_start"], 1)]
+
     def _tool_result(self, tool_use_id: str, content: str, is_error: bool) -> dict:
         return self._row("user", [{
             "type": "tool_result", "tool_use_id": tool_use_id,

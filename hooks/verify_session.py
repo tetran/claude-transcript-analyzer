@@ -83,30 +83,16 @@ def _local_command_uuids(rows: list[dict]) -> set[str]:
     }
 
 
+def _only_tool_uses(row: dict, tool_use_ids: set[str]) -> dict:
+    kept = [block for block in _blocks(row) if block.get("id") in tool_use_ids]
+    return {**row, "message": {"content": kept}}
+
+
 def _without_tool_uses(row: dict, tool_use_ids: set[str]) -> dict:
     if not any(block.get("id") in tool_use_ids for block in _blocks(row)):
         return row
     kept = [block for block in _blocks(row) if block.get("id") not in tool_use_ids]
     return {**row, "message": {**row["message"], "content": kept}}
-
-
-def _expected_events(rows: list[dict], usage_events: list[dict]) -> list[dict]:
-    """transcript の行のうち、hook が発火したはずの event。
-
-    実行前の拒否 (入力の検証エラー / 権限の拒否) と中断では、PostToolUse も
-    PostToolUseFailure も発火しない。
-    """
-    # 失敗を一律には除かない: PostToolUseFailure が記録した分まで除くと、usage 側だけが
-    # 1 件多くなり、別の記録漏れを打ち消す
-    recorded_ids = {ev["tool_use_id"] for ev in usage_events if ev.get("tool_use_id")}
-    unfired_ids = _failed_tool_use_ids(rows) - recorded_ids
-    local_uuids = _local_command_uuids(rows)
-    return [
-        event
-        for row in rows
-        if row.get("uuid") not in local_uuids
-        for event in _extract_events_from_row(_without_tool_uses(row, unfired_ids))
-    ]
 
 
 def _recording_started_at(usage_events: list[dict]) -> datetime | None:
@@ -122,16 +108,41 @@ def _recording_started_at(usage_events: list[dict]) -> datetime | None:
     return min((t for t in recorded_at if t), default=None)
 
 
-def _since(events: list[dict], started_at: datetime | None) -> list[dict]:
-    """記録開始より前の event を除く。
-
-    fork 元からの写し、プラグイン導入前、archive 済みの履歴は usage.jsonl に無くて正しい。
-    """
+def _is_before(row: dict, started_at: datetime | None) -> bool:
     # 記録が 1 件も無いときは絞らない: hook が全く動いていない異常を見逃す
     if started_at is None:
-        return events
-    timed = [(_parse_iso(ev.get("timestamp", "")), ev) for ev in events]
-    return [ev for t, ev in timed if t is None or t >= started_at]
+        return False
+    timestamp = _parse_iso(row.get("timestamp", ""))
+    return timestamp is not None and timestamp < started_at
+
+
+def _expected_events(rows: list[dict], usage_events: list[dict]) -> list[dict]:
+    """transcript の行のうち、hook が記録したはずの event。次を除く。
+
+    - 記録開始より前の履歴: fork 元からの写し、プラグイン導入前、archive 済みの分
+    - 実行前に拒否された (入力の検証エラー / 権限の拒否)、または中断された tool:
+      PostToolUse も PostToolUseFailure も発火しない
+    - prompt に展開されないコマンド
+    """
+    # 記録済みの tool は、上の条件に当たっても除かない: usage 側だけが 1 件多くなり、
+    # 別の記録漏れを打ち消す。transcript は呼び出し時刻、usage は完了後の時刻なので、
+    # 記録開始をまたいで実行された tool は開始より前に見える
+    recorded_ids = {ev["tool_use_id"] for ev in usage_events if ev.get("tool_use_id")}
+    # PostToolUseFailure の記録だけが全滅しても検出できない: 発火しない拒否や中断と
+    # 見分けられない
+    unfired_ids = _failed_tool_use_ids(rows) - recorded_ids
+    local_uuids = _local_command_uuids(rows)
+    started_at = _recording_started_at(usage_events)
+    return [
+        event
+        for row in rows
+        if row.get("uuid") not in local_uuids
+        for event in _extract_events_from_row(
+            _only_tool_uses(row, recorded_ids)
+            if _is_before(row, started_at)
+            else _without_tool_uses(row, unfired_ids)
+        )
+    ]
 
 
 def _alert_fingerprint(session_id: str, missing_types: list[str]) -> str:
@@ -200,10 +211,7 @@ def handle_stop(
         return
 
     usage_events = _load_usage_events_for_session(usage_file, session_id)
-    transcript_events = _since(
-        _expected_events(rows, usage_events),
-        _recording_started_at(usage_events),
-    )
+    transcript_events = _expected_events(rows, usage_events)
 
     # timestamp を除いたイベント種別ごとの件数で照合
     transcript_counter = Counter(ev.get("event_type", "") for ev in transcript_events)
