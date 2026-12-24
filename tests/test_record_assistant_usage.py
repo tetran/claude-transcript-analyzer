@@ -7,7 +7,7 @@
 - Issue #93 で確定した `subagent_type == ""` filter rule (orphan invocation 除外)
 - `(session_id, message_id)` first-wins dedup (再発火 / 二重観測 idempotent)
 - model 切替の per-message 記録
-- service_tier / inference_geo の passthrough
+- service_tier / inference_geo / speed の passthrough
 - naive timestamp / 欠損 message_id の silent skip
 """
 import json
@@ -52,10 +52,11 @@ def _assistant_record(msg_id: str, ts: str, *,
                       cache_creation_input_tokens: int = 0,
                       cache_creation: dict | None = None,
                       service_tier: str | None = "<unset>",
-                      inference_geo: str | None = "<unset>"):
+                      inference_geo: str | None = "<unset>",
+                      speed="<unset>"):
     """assistant role transcript record factory.
 
-    `service_tier="<unset>"` / `inference_geo="<unset>"` で field 自体を省略する
+    `service_tier` / `inference_geo` / `speed` は `"<unset>"` で field 自体を省略する
     sentinel。`None` を渡すと `null` として実 transcript の null 値を表現できる。
     """
     usage: dict = {
@@ -70,6 +71,8 @@ def _assistant_record(msg_id: str, ts: str, *,
         usage["service_tier"] = service_tier
     if inference_geo != "<unset>":
         usage["inference_geo"] = inference_geo
+    if speed != "<unset>":
+        usage["speed"] = speed
     return {
         "timestamp": ts,
         "message": {
@@ -509,6 +512,32 @@ class TestCacheCreation1hCaptured(_BaseFixture):
                      for e in self.assistant_usage_events()},
                     {"m_broken": None, "m_ok": 700},
                 )
+
+
+class TestSpeedCaptured(_BaseFixture):
+    """Issue #151: fast mode の単価を選ぶため `usage.speed` を記録する。"""
+
+    def _recorded_speeds(self, *speeds):
+        self.usage_file.unlink(missing_ok=True)
+        _write_jsonl(self.transcript, [
+            _assistant_record(f"m{i}", f"2026-05-01T10:00:0{i}.000Z", speed=speed)
+            for i, speed in enumerate(speeds)
+        ])
+        self.run_hook(self.make_payload())
+        return [ev["speed"] for ev in self.assistant_usage_events()]
+
+    def test_string_values_recorded_as_is(self):
+        # 未知の値も、後から単価を割り当てられるようにそのまま残す
+        self.assertEqual(
+            self._recorded_speeds("standard", "fast", "turbo"), ["standard", "fast", "turbo"])
+
+    def test_missing_or_null_recorded_as_null(self):
+        self.assertEqual(self._recorded_speeds("<unset>", None), [None, None])
+
+    def test_non_string_recorded_as_null_without_stopping_other_messages(self):
+        for broken in (1, True, ["fast"], {"mode": "fast"}):
+            with self.subTest(broken=broken):
+                self.assertEqual(self._recorded_speeds(broken, "fast"), [None, "fast"])
 
 
 class TestServiceTierCaptured(_BaseFixture):
