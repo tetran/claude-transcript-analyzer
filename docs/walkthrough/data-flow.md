@@ -306,7 +306,7 @@ Total events: 625
 読み方:
 - **Sessions** — 61 セッションぶんの集計。`Permission prompts: 16` は許可ダイアログが出た回数なので、UX 摩擦の代理指標 (Issue #19 で `friction_signals` として整備された)
 - **Skills** — `skill_tool` (素の skill 起動) と `user_slash_command` (`/foo`) を統合した skill 利用ランキング。`fail=` は失敗回数
-- **Subagents** — Subagent 種別ごとの呼び出し回数と平均実行時間。`launch_fail=` は起動に失敗した回数で、起動後の失敗は含まない。`plan-reviewer` を 50 回・平均 112.1 秒も使ってるのが見て取れる
+- **Subagents** — Subagent 種別ごとの呼び出し回数と平均実行時間。`launch_fail=` は `PostToolUseFailure` が届いた回数で、主に起動の失敗。`plan-reviewer` を 50 回・平均 112.1 秒も使ってるのが見て取れる
 
 `reports/export_html.py` を使えば同じ集計を **スタンドアロン HTML ファイル** として書き出せます (CI で生成して slack に貼るような用途向け)。
 

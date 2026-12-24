@@ -420,7 +420,7 @@ percentile table 専用ではなく、Overview の subagent ranking や `reports
 ### `failure_count` / `failure_rate` の意味と画面の名称 (Issue #132)
 
 `subagent_ranking` と `subagent_failure_trend` の `failure_rate` は **起動失敗率** を表す。
-field 名は変えず、画面では起動の失敗だと分かる名称で表示する。
+field 名は変えず、画面では、主に起動の失敗を数えていると分かる名称で表示する。
 
 | field | 画面の名称 |
 |---|---|
@@ -432,9 +432,17 @@ Skill の失敗率という別の指標で、画面も `FAIL` のまま。
 
 - 分子 (`failure_count`): `PostToolUseFailure(Task|Agent)` が届いた invocation。記録では
   `subagent_start` の `success: false`
-- 分母 (`count`): 起動に失敗した分も含む全 invocation
-- 起動後の失敗は含まない: 非同期起動の `PostToolUse` は起動直後に届き、`SubagentStop` の payload には
-  成否を示す field が無い
+- 分母 (`count`): 失敗した分も含む全 invocation。再開された agent は実行ごとに 1 件
+- 起動後の失敗は、`PostToolUseFailure` が届くものだけが分子に入る
+  - 入る: 同期実行の subagent が、文章を出力する前 (出力なし、または tool 呼び出しだけ) に API エラーで
+    終わった場合。`error` は `Agent terminated early due to an API error` で始まる
+    ([公式仕様](https://code.claude.com/docs/en/sub-agents))
+  - 入らない: 文章を出力した後の API エラー (途中までの出力が返り、`PostToolUse` が届く) と、
+    バックグラウンド実行の途中の失敗 (`PostToolUse` は起動直後に届き、`SubagentStop` の payload には成否を
+    示す field が無い)
+- **既知の制限**: 起動後に失敗して `PostToolUseFailure` が届いた呼び出しは、分母で 2 件になる
+  (1 回の呼び出しで `count: 2, failure_count: 1`)。失敗の event に agent ID が無く、先に届いた
+  `SubagentStart` と同じ呼び出しだと判定できない
 - 権限の拒否や入力の検証エラーでは `PostToolUseFailure` が発火しないため、分子に入らない
 - `PostToolUseFailure` の payload に失敗の段階を示す field は無い。集計は段階を判別せず、届いたものを
   すべて数える

@@ -436,7 +436,7 @@ class TestPrintReportIncludeCost:
 
 class TestFailureLabels:
     def test_only_subagents_are_labelled_as_launch_failures(self, tmp_path, capsys):
-        """Subagent は起動の失敗しか測れないので、Skill の失敗と名前を分ける (Issue #132)"""
+        """Subagent で測れるのは主に起動の失敗なので、Skill の失敗と名前を分ける (Issue #132)"""
         common = {"project": "p", "session_id": "s", "timestamp": "2026-01-01T00:00:00+00:00", "success": False}
         mod = load_summary_module(tmp_path / "usage.jsonl")
         mod.print_report([

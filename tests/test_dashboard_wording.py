@@ -90,7 +90,7 @@ def test_no_residual_english_labels():
         # 動的構築の TERNARY EXPR
         "' invocations' : ' uses'",
 
-        # 測れるのは起動の失敗だけ (Issue #132)
+        # 測れるのは主に起動の失敗 (Issue #132)
         "Subagent 失敗率",
         '<span class="pop-ttl">失敗率 (週次)</span>',
     ]

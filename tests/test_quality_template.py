@@ -181,13 +181,16 @@ class TestQualityPageDOM:
         assert 'c-mint' in head_chunk, "trend panel uses c-mint missing"
 
     def test_launch_failure_help_states_what_is_counted(self):
-        """起動失敗率を出す 2 つの panel の help が、分子・分母・対象外を書いている (Issue #132)"""
+        """起動失敗率を出す 2 つの panel の help が、分子・分母・起動後の失敗の扱いを書いている (Issue #132)"""
         template = _load_template()
         for help_id in ("hp-trend", "hp-rank-sub"):
             body = re.search(rf'id="{help_id}".*?<span class="pop-body">(.*?)</span>', template, re.S).group(1)
             assert "PostToolUseFailure(Task|Agent)" in body, help_id
-            assert "起動に失敗した分も含む全呼び出し" in body, help_id
-            assert "起動後の失敗は含まない" in body, help_id
+            assert "失敗した分" in body and "全呼び出し" in body, help_id
+            assert "再開" in body, help_id
+            assert "起動後の失敗は含まない" not in body, help_id
+            assert "同期実行で文章を出力する前に API エラーで終わったものを含み" in body, help_id
+            assert "バックグラウンド実行の途中などの失敗は含まない" in body, help_id
 
 
 # ============================================================
