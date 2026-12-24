@@ -53,7 +53,7 @@ const DEFAULT_PRICING = MODEL_PRICING["claude-sonnet-4-6"];
 
 学べる点:
 
-- **4 種類のトークンを個別レートで持つ** (`input` / `output` / `cache_read` / `cache_creation`)。Anthropic の公開価格表に従い、cache_read は input の 1/10、cache_creation は input の 1.25 倍として固定。
+- **4 種類のトークンを個別レートで持つ** (`input` / `output` / `cache_read` / `cache_creation`)。Anthropic の公開価格表に従い、cache_read は input の 1/10、cache_creation は input の 1.25 倍として固定 (AgenticSec の設計。本リポの現行の単価は model・TTL 別で、§10 を参照)。
 - **単位は USD per 1M tokens** に揃えると計算式が `(tokens / 1_000_000) * rate` の素直な形になり、メンタルモデルが単純化する。
 - **未知モデルは Sonnet にフォールバック** し `null` を返さない。新モデルが Anthropic から出ても UI 側に if 文を増やさず、価格表更新だけで対応できる。中央値プロキシとしての安全側設計。
 
