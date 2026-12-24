@@ -12,38 +12,32 @@ Windows では `%USERPROFILE%\.claude\projects\<project-dir>\<session-id>.jsonl`
 
 ### `<project-dir>` の命名規則
 
-プロジェクトの絶対パスを正規化したもの。Claude Code 本体は **`/`, `\`, `:`, `.` をすべて `-`** に変換する (Issue #24 で実機 `ls ~/.claude/projects/` で確認済み)。先頭の `-` はそのまま残る。
+セッションを開始したディレクトリの絶対パスを正規化したもの。作業中に `cwd` が変わっても、`<project-dir>` は変わらない (`/cd` でセッションごと移した場合は確かめていない)。
+
+**ASCII の英数字以外をすべて `-` に変換する。** `/`, `\`, `:`, `.` だけでなく、`_`・空白・記号・日本語も対象になる。先頭の `-` はそのまま残る。
 
 ```
-POSIX:
-  /Users/foo/myapp                          →  -Users-foo-myapp
-  /Users/kkoichi/Developer/personal/chirper →  -Users-kkoichi-Developer-personal-chirper
-  /Users/foo/.worktrees/issue-1             →  -Users-foo--worktrees-issue-1   (dot 入り)
-  /Users/foo/my.app/sub                     →  -Users-foo-my-app-sub          (dot 入り)
-
-Windows:
-  C:\Users\foo\myapp                        →  C--Users-foo-myapp
-  C:\Users\foo\.config\app                  →  C--Users-foo--config-app
+/Users/foo/myapp                →  -Users-foo-myapp
+/Users/foo/my_app               →  -Users-foo-my-app
+/Users/foo/.worktrees/issue-1   →  -Users-foo--worktrees-issue-1
+/Users/foo/a b@c+d~e:f\g        →  -Users-foo-a-b-c-d-e-f-g
+/Users/foo/日本語               →  -Users-foo----
 ```
 
-このエンコード規則は `hooks/verify_session.py:_encode_cwd()` に集約されている。
+macOS の Claude Code v2.1.358 で、実際に作られたディレクトリ名から確かめた (Issue #142)。あわせて次の 2 点も観測した：
 
-### 正規化規則の正規表現と非可逆性
+- BMP 外の文字 (絵文字など) は `-` 2 つになる (UTF-16 の単位で数える)
+- 変換後の名前が長いと、先頭 200 文字に `-` と短い識別子が付いた形に切り詰められる (373 文字のパスで観測)。識別子の求め方は確かめていない
 
-Python での実装は単一の 4 文字キャラクタクラス置換:
+Windows の実機では確かめていない。同じ規則なら `C:\Users\foo\myapp` は `C--Users-foo-myapp` になる。
 
-```python
-import re
-_CWD_ENCODE = re.compile(r"[/\\:.]")
-def _encode_cwd(cwd: str) -> str:
-    return _CWD_ENCODE.sub("-", cwd)
-```
+**この規則でパスを組み立てない。** 公式仕様に無く、変わりうる。hook では入力の `transcript_path` を使う。
 
-絶対パスにそのまま適用するだけで、先頭の `-` を剥がす特別処理も不要。
+### 非可逆性
 
 **マッピングは非可逆 (lossy)。** `<project-dir>` の名前から元の絶対パスを一意に復元できない:
 
-- `-Users-foo--worktrees-issue-1` は `/Users/foo/.worktrees/issue-1` にも `/Users/foo-/worktrees/issue-1` にも復号され得る
+- `-Users-foo-my-app` は `/Users/foo/my-app` にも `/Users/foo/my_app` にも `/Users/foo/my/app` にも復号され得る
 - ラウンドトリップが必要なツールは元の `cwd` を別の場所に保存する必要がある — トランスクリプト JSON 自身が `cwd` フィールドを持っているのでそれを使う
 
 ### `<session-id>`
@@ -199,8 +193,8 @@ Hook スクリプトは標準入力で JSON を受け取る。共通フィール
 |-----------|----|------|
 | `hook_event_name` | string | `PostToolUse` / `SubagentStart` / `SessionStart` 等のイベント名 |
 | `session_id` | string | セッション UUID |
-| `cwd` | string | プロジェクトの絶対パス |
-| `transcript_path` | string | 当該セッションの `.jsonl` への絶対パス |
+| `cwd` | string | hook 発火時の作業ディレクトリの絶対パス。セッション中に変わりうる |
+| `transcript_path` | string | 当該セッションの `.jsonl` への絶対パス。非同期に書かれるので、hook の時点で最新の内容が無いことがある |
 | `prompt_id` | string | 処理中のユーザー prompt の UUID。最初のユーザー入力までは無い。古い Claude Code の payload にも無い |
 
 ### `PostToolUse` 固有フィールド

@@ -14,16 +14,19 @@
 
 **ルール**: `${CLAUDE_PLUGIN_ROOT}/...` を resolve するエントリーポイントは `hooks/hooks.json` 本体 **and** `commands/*.md` 本体の **両方** を必ず一貫して扱う。新しい launcher 戦略を入れるときは 28+ 箇所を一度にスイープ（§2 の数値参照）。
 
-### 2. `verify_session.py:_encode_cwd()` の `replace("/", "-")`
+### 2. `cwd` から transcript のパスを組み立てない
 
 ```python
-# 現状（Windows で no-op になり transcript path 解決が壊れる）
+# ❌ Windows の cwd (`C:\Users\foo\myapp`) には `/` が無く、何も変換されない
 encoded = cwd.replace("/", "-")
+
+# ✅ Claude Code が渡すパスを使う
+transcript_path = Path(payload["transcript_path"])
 ```
 
-Windows の `cwd` は `C:\Users\foo\myapp` で forward slash を含まない → `replace("/", "-")` が何もしない → encoded transcript path がサイレントに壊れる。
+`verify_session.py` はこの方法でパスを作り、Windows でファイルを見つけられなかった (Issue #24)。変換する文字を足しても `_` を含むパスで再び外れ、照合が黙って飛ばされた (Issue #142)。
 
-**正解**: `transcript-format.md` の Windows エンコード規約（`/`, `\`, `:`, `.` をすべて `-`）に従う。`hooks/verify_session.py:_encode_cwd()` に集約。
+**ルール**: hook では入力の `transcript_path` を使う。ディレクトリ名の規則は `docs/transcript-format.md` を参照。
 
 ### 3. JSONL append の改行モード未指定
 
