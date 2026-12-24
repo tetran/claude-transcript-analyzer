@@ -85,7 +85,7 @@ claude-transcript-analyzer/
 - Implement using **Red/green TDD**
 - **No external libraries** (stdlib only)
 - Test isolation: `USAGE_JSONL` overrides `DATA_FILE`; `HEALTH_ALERTS_JSONL` overrides `ALERTS_FILE` in `verify_session.py`; `ARCHIVE_DIR` / `ARCHIVE_STATE_FILE` / `USAGE_JSONL_LOCK` cover archive concerns; `USAGE_RETENTION_DAYS` overrides retention
-- Built-in commands are not recorded: `/exit /clear /help /compact /mcp /config /model /resume /context /skills /hooks /fast`
+- Built-in commands and their aliases are not recorded; bundled Skills / Workflows (`/code-review`, `/deep-research`, ...) are. The only list is `BUILTIN_COMMANDS` in `analyzer/builtin_commands.py`, shared by the hook, `verify_session.py` and rescan
 
 ## Dashboard design discipline
 

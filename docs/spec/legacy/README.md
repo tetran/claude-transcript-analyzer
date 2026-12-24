@@ -26,7 +26,7 @@ PostToolUse(Skill) / PostToolUse(Task|Agent) / UserPromptExpansion
 
 ## 既知の drift
 
-- builtin command set に `/hooks` `/fast` が含まれていない（CLAUDE.md は更新済み）
+- builtin command set に 現行の組み込みコマンドの多くが含まれていない（現行の一覧は `analyzer/builtin_commands.py`）
 - 末尾の「2026-02-28 時点の調査結果メモ」は古い数字
 - 現行の dedup / 観測点の役割分担（`analyzer.subagent.aggregate_subagent_metrics`）は反映していない
 

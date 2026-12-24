@@ -31,6 +31,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "success": false, "error": "...", "is_interrupt": false}
 
 // ユーザーの slash コマンド（UserPromptExpansion / UserPromptSubmit）
+// 組み込みコマンドとその別名は記録しない (analyzer/builtin_commands.py)。同梱の Skill / Workflow は記録する。
 // 1 回の起動で両 hook が発火しても 1 件だけ記録する (発火順は問わない)。同じ hook の連打は別々に記録する。
 // source は先に記録した hook を示す "submit" / "expansion"。現行の Claude Code では通常 "submit"。
 // skill は source="submit" なら入力されたままの名前、"expansion" なら解決後の名前 (例: "/plugin:name")。
