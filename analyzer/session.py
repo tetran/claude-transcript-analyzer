@@ -18,14 +18,17 @@ def count_sessions(events: list[dict], period_events: list[dict] | None = None) 
     """一意な session_id で数えた total_sessions / resume_count / resume_rate を返す。
 
     events: 全期間の events。`session_start` を観測した session かどうかの判定に使う。
-    period_events: 期間で絞った events。この中に event が 1 件でもある session を数え、
-      resume もこの中の発火だけを見る。None なら events と同じ。
+    period_events: 期間で絞った events。この中に `session_end` 以外の event がある session を
+      数え、resume もこの中の発火だけを見る。None なら events と同じ。
     """
     if period_events is None:
         period_events = events
-    # 期間内の session_start だけでは数えない: 期間より前に始まり期間内も続く session が
-    # Sessions タブ (`aggregate_session_breakdown`) には出るのに、件数から漏れるため。
-    active_ids = {ev.get("session_id") for ev in period_events}
+    # 期間内の session_start だけに絞らない: 期間より前に始まり期間内に assistant_usage がある
+    # session は Sessions タブ (`aggregate_session_breakdown`) に出るため、件数から漏れる。
+    # session_end は含めない: 放置していた session を閉じただけで件数が増えるため。
+    active_ids = {
+        ev.get("session_id") for ev in period_events if ev.get("event_type") != "session_end"
+    }
     total_sessions = len(started_session_ids(events) & active_ids)
     resume_count = len(started_session_ids(
         [ev for ev in period_events if ev.get("source") == "resume"]
