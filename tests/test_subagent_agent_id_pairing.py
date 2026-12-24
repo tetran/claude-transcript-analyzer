@@ -87,9 +87,10 @@ class TestDuration:
         events = [_completed(60, "a", 59_500, name="web-fetch")]
         assert _durations(events, "web-fetch") == (1, 1, 59_500)
 
-    def test_repeated_stop_hooks_end_the_run_at_the_first_one(self):
-        events = [_launched(0, "a"), _stop(30, "a"), _stop(31, "a"), _stop(32, "a")]
-        assert _durations(events) == (1, 1, 30_000)
+    def test_run_continued_after_a_blocked_stop_ends_at_the_last_stop(self):
+        # 他の hook が停止を差し止めると、SubagentStart 無しで SubagentStop が再び届く
+        events = [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"), _stop(300, "a")]
+        assert _durations(events) == (1, 1, 300_000)
 
     def test_input_order_does_not_matter(self):
         events = [_stop(220, "a"), _launched(0.01, "a"), _lifecycle(0, "a")]
@@ -110,6 +111,11 @@ class TestResumedAgent:
         events = [_lifecycle(0, "a"), _stop(60, "a"), _completed(60.2, "a", 59_500),
                   _lifecycle(1000, "a"), _stop(1010, "a")]
         assert _durations(events) == (2, 2, (59_500 + 10_000) / 2)
+
+    def test_repeated_stops_belong_to_the_run_they_follow(self):
+        events = [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"), _stop(40, "a"),
+                  _lifecycle(1000, "a"), _stop(1010, "a"), _stop(1020, "a")]
+        assert _durations(events) == (2, 2, (40_000 + 20_000) / 2)
 
     def test_resumed_run_still_going_has_no_duration(self):
         events = [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"), _lifecycle(1000, "a")]
@@ -198,11 +204,12 @@ _SCENARIOS = {
                  _launched(0.03, "b"), _stop(50, "b"), _stop(70, "a")],
     "resumed": [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"),
                 _lifecycle(1000, "a"), _stop(1010, "a")],
+    "repeated stops": [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"), _stop(300, "a")],
     "unfinished": [_launched(0, "a"), _lifecycle(5, "b")],
     "mixed with old events": [_lifecycle(0, ""), _completed(60, "", 60_000), _lifecycle(100, "a"),
                               _stop(160, "a"), _completed(160.2, "a", 60_000)],
 }
-_EXPECTED_COUNTS = {"background": 1, "foreground": 1, "parallel": 2, "resumed": 2,
+_EXPECTED_COUNTS = {"background": 1, "foreground": 1, "parallel": 2, "resumed": 2, "repeated stops": 1,
                     "unfinished": 2, "mixed with old events": 3}
 
 

@@ -74,7 +74,8 @@ for each pair (start_ev, lifecycle_ev) in time-sorted bucket:
 
 所要時間は run ごとに測る。
 
-- stop は、直前に始まった run の終了とみなす。同じ run への 2 件目以降は多重発火として捨てる
+- 次の run が始まる前の **最後の** stop を、その run の終了とみなす。SubagentStop hook が停止を差し止めると、
+  SubagentStart 無しで stop が再び届くため。同じ hook の多重発火なら間隔は短く、どれを選んでも差は小さい
 - 所要時間は、同期実行なら `start.duration_ms` (`totalDurationMs`)、それ以外は開始から stop まで
 - stop の無い run は **所要時間なし**。0 や `launch_duration_ms` で埋めない
 - 再開までの待機時間はどの run にも含まれない
@@ -276,7 +277,7 @@ aggregation 時の `if not name: continue` (= `_bucket_events` の type='' 除�
 ### agent_id 多重発火 = `(session_id, subagent_id)` min(timestamp) dedup で救済
 
 > 以下は start 側に `subagent_id` が無い旧 event の扱い。ID がある場合、2 件目以降の stop は再開後の run の
-> 終了かもしれないため、ここでは残し、run に分けた後で多重発火だけを除く (Issue #137)。
+> 終了かもしれないため、ここでは残し、run に分けた後で run ごとに 1 件を選ぶ (Issue #137)。
 
 `_bucket_events` の `subagent_stop` 振り分け段で `(session_id, subagent_id)` を
 dedup key とし、**timestamp 最小** の 1 件のみを採用する (2-pass)。`subagent_id`

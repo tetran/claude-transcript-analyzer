@@ -107,8 +107,8 @@ def _agent_runs(starts: list[dict], lifecycles: list[dict], stops: list[dict]) -
     SubagentStart ごとに 1 run。再開のたびに SubagentStart と SubagentStop が 1 組ずつ
     発火し、PostToolUse は最初の 1 回だけなので、PostToolUse は時間差に関係なく直前の
     SubagentStart の run に属する。どの run にも属さない PostToolUse (hook の取りこぼし) も
-    1 run とする。stop は直前に始まった run の終了とみなし、同じ run への 2 件目以降は
-    同じ hook の多重発火として捨てる。
+    1 run とする。次の run が始まる前の最後の stop を、その run の終了とみなす: 他の hook が
+    停止を差し止めると、SubagentStart 無しで stop が再び届く。
     """
     runs = [_AgentRun(begin=_epoch(ev), lifecycle=ev) for ev in sorted(lifecycles, key=_epoch)]
     for start in sorted(starts, key=_epoch):
@@ -121,7 +121,7 @@ def _agent_runs(starts: list[dict], lifecycles: list[dict], stops: list[dict]) -
             runs.sort(key=lambda run: run.begin)
     for stop in sorted(stops, key=_epoch):
         owner = max((i for i, run in enumerate(runs) if run.begin <= _epoch(stop)), default=None)
-        if owner is not None and runs[owner].stop is None:
+        if owner is not None:
             runs[owner] = runs[owner]._replace(stop=stop)
     return runs
 
@@ -304,7 +304,7 @@ def _bucket_events(events: list[dict]) -> tuple[dict, dict, dict]:
     2-pass 化)。subagent_id が空 ("") の場合は dedup key を共有せず個別扱い
     (= 既存ペアリング挙動を破壊しない)。
     start 側にも同じ subagent_id がある agent は dedup しない (Issue #137): 再開された agent は
-    run ごとに stop を持つため、多重発火の除去は run に分けた後の `_agent_runs` が行う。
+    run ごとに stop を持つため、どの stop を使うかは run に分けた後の `_agent_runs` が決める。
 
     Key 設計: dedup は `(session_id, subagent_id)` で集約。Issue 本文の文言通り。
     `subagent_id` がグローバル一意であっても session_id を含めることで
