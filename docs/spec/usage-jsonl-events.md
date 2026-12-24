@@ -30,10 +30,14 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "success": false, "error": "...", "is_interrupt": false}
 
 // ユーザーの slash コマンド（UserPromptExpansion / UserPromptSubmit）
-// source は "expansion" (主経路) / "submit" (フォールバック) のいずれか。
-// dedup 判定は source!="submit" のレコードに対してのみ働き、submit 連打は両方記録される。
-{"event_type": "user_slash_command", "skill": "/insights", "args": "", "source": "expansion",
- "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:05:00+00:00"}
+// 1 回の起動で両 hook が発火しても 1 件だけ記録する (発火順は問わない)。同じ hook の連打は別々に記録する。
+// source は先に記録した hook を示す "submit" / "expansion"。現行の Claude Code では通常 "submit"。
+// skill は source="submit" なら入力されたままの名前、"expansion" なら解決後の名前 (例: "/plugin:name")。
+// prompt_id は両 hook の対応付けに使う。payload に無い場合はキーごと省略。
+// 対応付けの条件は docs/transcript-format.md を参照。
+{"event_type": "user_slash_command", "skill": "/insights", "args": "", "source": "submit",
+ "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:05:00+00:00",
+ "prompt_id": "550e8400-..."}
 
 // Subagent 起動（PostToolUse(Task|Agent) のみが count に入る正規観測点）
 // `tool_use_id` は live hook / rescan 共通 schema。

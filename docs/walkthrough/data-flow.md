@@ -244,7 +244,7 @@ rm -rf "$TMP"
 }
 ```
 
-スラッシュコマンドは `event_type=user_slash_command` になり、`source=expansion` が付きます。`/clear` や `/help` のような **組み込みコマンドは記録しない** ロジックも `record_skill.py` の中で BUILTIN_COMMANDS リストとして弾かれています (`/exit /clear /help /compact /mcp /config /model /resume /context /skills /hooks /fast`)。
+スラッシュコマンドは `event_type=user_slash_command` になり、`source=expansion` が付きます (実際の起動では `UserPromptSubmit` も発火し、先に記録した方だけが残ります)。`/clear` や `/help` のような **組み込みコマンドは記録しない** ロジックも `record_skill.py` の中で BUILTIN_COMMANDS リストとして弾かれています (`/exit /clear /help /compact /mcp /config /model /resume /context /skills /hooks /fast`)。
 
 > 💡 サブエージェント (`Task` / `Agent` ツール) には専用の `hooks/record_subagent.py` があり、`SubagentStart` / `SubagentStop` のペアリングを通じて呼び出し単位で集計できるようになっています。アルゴリズムの解説は `docs/reference/subagent-invocation-pairing.md` にあります。
 

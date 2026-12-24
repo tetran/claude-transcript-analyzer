@@ -171,8 +171,8 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 |--------------|---------|-----------|
 | `PostToolUse(Skill)` | Skill ツール呼び出し成功 | `hooks/record_skill.py` |
 | `PostToolUseFailure(Skill)` | Skill ツール失敗 | `hooks/record_skill.py` |
-| `UserPromptSubmit` | ユーザー slash コマンド（フォールバック） | `hooks/record_skill.py` |
-| `UserPromptExpansion` | ユーザー slash コマンド（主経路） | `hooks/record_skill.py` |
+| `UserPromptSubmit` | ユーザー slash コマンド（通常は先に発火） | `hooks/record_skill.py` |
+| `UserPromptExpansion` | ユーザー slash コマンド（submit で拾えない起動も観測） | `hooks/record_skill.py` |
 | `PostToolUse(Task\|Agent)` | Subagent 起動成功 | `hooks/record_subagent.py` |
 | `PostToolUseFailure(Task\|Agent)` | Subagent 起動失敗 | `hooks/record_subagent.py` |
 | `SubagentStart` | Subagent ライフサイクル開始 | `hooks/record_subagent.py` |
@@ -201,6 +201,7 @@ Hook スクリプトは標準入力で JSON を受け取る。共通フィール
 | `session_id` | string | セッション UUID |
 | `cwd` | string | プロジェクトの絶対パス |
 | `transcript_path` | string | 当該セッションの `.jsonl` への絶対パス |
+| `prompt_id` | string | 処理中のユーザー prompt の UUID。最初のユーザー入力までは無い。古い Claude Code の payload にも無い |
 
 ### `PostToolUse` 固有フィールド
 
@@ -234,10 +235,21 @@ Hook スクリプトは標準入力で JSON を受け取る。共通フィール
 | `expansion_type` | string | `slash_command` のみ採用 |
 | `command_name` | string | スキル名（`/` プレフィクスは付かないことがある） |
 
-両方とも発火するため、`record_skill.py` は記録時に `source: "expansion" | "submit"` を付与し、submit 経路の dedup は **source!="submit" のレコードに対してのみ** 5 秒以内の重複として抑止する。
-これにより expansion→submit の二重発火は 1 件にまとめつつ、expansion が来ない経路での submit 連打は両方記録される。
+1 回の起動で両方とも発火し、順序は Claude Code の版によって変わる（v2.1.358 の実測では submit が先）。
+`record_skill.py` は記録時に `source: "expansion" | "submit"` と、payload にあれば `prompt_id` を付与し、**先に記録した 1 件だけを残す**。後から来た hook は、次をすべて満たす記録があれば追記しない：
 
-> **既知の制約 (mixed-mode dedup)**: 1 回目が expansion+submit ペアで発火し、2 回目が submit のみ（expansion 落ち）で発火する mixed-mode シナリオでは、2 回目の submit が直前の expansion を見て dedup されてしまい undercount になる。append-only ログで「ペア消費」状態を持てない構造的制約。実機の Claude Code は通常両方発火するため実害は限定的。
+1. `session_id` が同じで、`source` が**反対側**（同じ hook 同士は連打なので、それぞれ記録する。`source` の無い旧記録は expansion とみなす）
+2. コマンド名が対応する。`/name` と打つと expansion 側だけ `/plugin:name` に解決されることがあるため、この組も一致とみなす
+3. 双方に `prompt_id` があれば、その値が一致する。どちらかに無ければ、`timestamp` の差が 5 秒以内
+
+`prompt_id` は仕様上「処理中のユーザー prompt の識別子」とだけ書かれ、両イベントで同値になるとは明記されていない。v2.1.358 の対話モードと headless の両方で同値になることを実測した。
+`prompt_id` だけでは対応付けられない。対話モードで `/a /b` と続けて打つと、1 つの `prompt_id` に対して submit が 1 回、expansion がコマンドごとに発火するため、名前の照合が要る。
+
+両 hook は別プロセスで動くので、確認と追記は `analyzer/hot_append.py` の `append_event_unless` が 1 つの排他 lock の中で行う。
+
+> **残る名前**: submit が先に記録されると `skill` は**入力されたままの名前**になる。plugin のコマンドを `/name` と短く打った起動は `/name` で残り、transcript（rescan）側の `/plugin:name` とは一致しない。
+>
+> **既知の制約 (mixed-mode dedup)**: `prompt_id` が無い環境では時間窓で判定するため、1 回目が expansion+submit の両方、2 回目が片方だけ発火すると、5 秒以内の 2 回目が 1 回目の記録と対応付けられて undercount になりうる。`prompt_id` があれば起きない。
 >
 > **structural limit と implementation choice の区別**: 上記の undercount は **structural limit**（schema 変更なしには直せない構造的制約）であって implementation の選び方ミスではない。append-only ログ + write-time dedup の組み合わせは「skip した record は downstream から見えない / skip 自体も検出できない」という一方通行を不可避に伴う。
 >
