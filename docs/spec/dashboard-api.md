@@ -879,7 +879,7 @@ Overview の KPI (sessions / resume rate / compactions / permission gate) が使
 | `resume_count` | `source="resume"` の `session_start` が 1 回以上ある session の数 | `source="resume"` の行数 |
 | `resume_rate` | `resume_count / total_sessions` (0〜1)。`total_sessions` が 0 なら `0.0` | 行数どうしの比 |
 | `compact_count` | `compact_start` の件数。session 単位ではなく発生回数 | 同じ |
-| `permission_prompt_count` | 承認待ち `notification` の件数。session 単位ではなく発生回数 | 同じ |
+| `permission_prompt_count` | 承認待ち `notification` の件数。session 単位ではなく通知の回数。約 6 秒以内に答えた承認依頼には通知が届かないので、含まない | 同じ |
 
 - `session_id` が空の `session_start` は数えない
 - `session_start` を一度も観測していない session は数えない (`compact_density` の

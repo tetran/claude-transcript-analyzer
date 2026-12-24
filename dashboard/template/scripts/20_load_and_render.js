@@ -61,7 +61,7 @@
     { id: 'kpi-perm', k: 'permission gate', v: ss.permission_prompt_count || 0, sm: true,
       cls: (ss.permission_prompt_count||0) > 5 ? 'warn' : 'c-mute',
       warn: (ss.permission_prompt_count||0) > 5,
-      helpTtl: '承認待ち', helpBody: '承認依頼（Notification の type=<code>permission</code> / <code>permission_prompt</code>）の発生回数。多いと作業中の中断が増えていることを示す。' },
+      helpTtl: '承認待ち', helpBody: '承認を待っている通知（Notification hook の type=<code>permission_prompt</code>。<code>permission</code> も同じに数える）の件数。通知は約 6 秒答えないと届くので、すぐ答えた承認依頼は数えない。多いと作業中の中断が増えていることを示す。' },
   ];
 
   document.getElementById('kpiRow').innerHTML = kpis.map(g => {

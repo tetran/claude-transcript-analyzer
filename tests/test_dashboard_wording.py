@@ -327,3 +327,14 @@ def test_session_kpi_help_matches_unique_session_count():
         assert stale not in template, stale
     for claim in ("同じ <code>session_id</code> は 1 件", "1 回以上 Resume された session の割合"):
         assert claim in template, claim
+
+
+def test_permission_help_says_quickly_answered_prompts_are_not_counted():
+    """Issue #165: permission_prompt は約 6 秒待たせた承認依頼にだけ届く。総数と読める説明にしない。"""
+    template = _load()
+    start = template.index("id: 'kpi-perm'")
+    tile = template[start:template.index("},\n", start)]
+    assert "<code>permission_prompt</code>" in tile
+    assert "約 6 秒" in tile
+    assert "すぐ答えた承認依頼は数えない" in tile
+    assert "の発生回数" not in tile
