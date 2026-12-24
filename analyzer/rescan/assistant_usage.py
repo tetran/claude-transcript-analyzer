@@ -61,6 +61,17 @@ def _parse_iso(ts: str) -> datetime | None:
     return dt
 
 
+def _cache_creation_1h_tokens(usage: dict) -> int | None:
+    """`cache_creation` 内訳から 1h TTL 分の cache write token を取り出す。
+
+    内訳が無い transcript は None (= 未観測) とし、観測された 0 と区別する。
+    """
+    breakdown = usage.get("cache_creation")
+    if not isinstance(breakdown, dict):
+        return None
+    return int(breakdown.get("ephemeral_1h_input_tokens") or 0)
+
+
 def _extract_assistant_usage(
     transcript_path: Path,
     *,
@@ -114,6 +125,8 @@ def _extract_assistant_usage(
             # transcript の `_input_tokens` サフィックスを event field では `_tokens` に統一
             "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
             "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
+            # cache_creation_tokens (5m + 1h の合計) のうち 1h TTL 分
+            "cache_creation_1h_tokens": _cache_creation_1h_tokens(usage),
             "message_id": msg_id,
             "service_tier": usage.get("service_tier"),
             "inference_geo": usage.get("inference_geo"),

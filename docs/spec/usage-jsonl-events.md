@@ -81,7 +81,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:00:00+00:00",
  "model": "claude-sonnet-4-6",
  "input_tokens": 1234, "output_tokens": 567,
- "cache_read_tokens": 8900, "cache_creation_tokens": 0,
+ "cache_read_tokens": 8900, "cache_creation_tokens": 1000,
+ "cache_creation_1h_tokens": 700,  // cache_creation_tokens のうち 1h TTL 分。内訳欠損時 null
  "message_id": "msg_abc...",
  "service_tier": "standard",        // 任意。transcript の message.usage.service_tier。欠損時 null
  "inference_geo": "us-east",        // 任意。transcript の message.usage.inference_geo。欠損時 null
@@ -116,11 +117,19 @@ dispatch table) も `docs/transcript-format.md` に集約。
   | `output_tokens` | `output_tokens` |
   | `cache_read_input_tokens` | `cache_read_tokens` |
   | `cache_creation_input_tokens` | `cache_creation_tokens` |
+  | `cache_creation.ephemeral_1h_input_tokens` | `cache_creation_1h_tokens` |
   | `service_tier` | `service_tier` (passthrough) |
   | `inference_geo` | `inference_geo` (passthrough) |
 
   cache 系のみ `_input_tokens` サフィックスを `_tokens` に統一する
   (`docs/reference/cost-calculation-design.md` §6 と整合)。
+- **`cache_creation_1h_tokens`** (Issue #139): `cache_creation_tokens` は 5m + 1h の
+  **合計**で、本 field はその**内数**。加算すると二重計上になる。5m 分は
+  `cache_creation_tokens - cache_creation_1h_tokens` で求める。
+  transcript に `cache_creation` 内訳が無い場合は `null` (観測された `0` と区別)。
+  本 field の導入前に記録された event は key 自体を持たない。`null` / key 欠損は
+  どちらも、cost 計算では全量を 5m として扱う。過去 event は rescan でも補完されない
+  (dedup が first wins のため)。
 - **`service_tier` / `inference_geo`**: transcript の `message.usage` から passthrough。
   値の正規化はしない (real-world data quirks をそのまま見せる方針)。観測欠損時は
   `null`。

@@ -92,6 +92,23 @@ def _au_events(usage_file: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 class TestRescanBackfill:
+    def test_cache_creation_1h_tokens_backfilled(self, tmp_path):
+        # Issue #139: live hook と同じ schema で 1h 内訳が入ること
+        rec = _assistant_rec("msg_1h")
+        rec["message"]["usage"].update({
+            "cache_creation_input_tokens": 1000,
+            "cache_creation": {"ephemeral_5m_input_tokens": 300,
+                               "ephemeral_1h_input_tokens": 700},
+        })
+        transcripts = tmp_path / "projects"
+        _write_jsonl(transcripts / "-tmp-proj" / "s1.jsonl", [rec])
+        usage = tmp_path / "usage.jsonl"
+        _run_rescan(transcripts, usage)
+        events = _au_events(usage)
+        assert len(events) == 1
+        assert events[0]["cache_creation_tokens"] == 1000
+        assert events[0]["cache_creation_1h_tokens"] == 700
+
     def test_main_transcript_assistant_usage_backfilled(self, tmp_path):
         transcripts_dir = tmp_path / "projects"
         proj_dir = transcripts_dir / "-Users-foo-myproj"

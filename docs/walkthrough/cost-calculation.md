@@ -129,6 +129,7 @@ for line in open('docs/walkthrough/fixtures/cost-sample.jsonl'):
 
 - `model` — assistant message を生成したモデル ID。**`/model` 切替があれば session 内でも値が変わる**のでメッセージ単位で記録する必要がある
 - `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_creation_tokens` — Anthropic の課金 4 軸。transcript 上は `cache_read_input_tokens` / `cache_creation_input_tokens` だが、hookでは `_input_tokens` サフィックスを `_tokens` に統一して保存している (`docs/spec/usage-jsonl-events.md` § assistant_usage の対応表)
+- `cache_creation_1h_tokens` — `cache_creation_tokens` (5m + 1h の合計) のうち 1h TTL 分。上の例は、この field の導入前 (Issue #139 より前) に記録されたイベントなので持っていない
 - `message_id` — `(session_id, message_id)` のペアで重複は先勝ちで保存。rescan 二重実行 / hook 再発火 / main + subagent 二重観測でも 1 件に集約する冪等性保証のためのキー
 - `service_tier` — `priority` / `standard` 等の値をそのまま使用。欠損時は `null`。Sessions ページの `service_tier_breakdown` の入力
 - `source` — `"main"` (メイン session transcript) / `"subagent"` (`<session>/subagents/agent-*.jsonl`) の 2 値。Issue #93 の `subagent_type == ""` フィルタを通った type あり呼び出しのみ subagent 経路に入る。
@@ -141,7 +142,7 @@ for line in open('docs/walkthrough/fixtures/cost-sample.jsonl'):
 
 ## 第 2 章: 1 message のコスト計算 💴
 
-`analyzer.cost.calculate_message_cost(model, in, out, cr, cc)` は副作用なしの関数です。第 1 章で見た 1 件目 (opus-4-7, in=6 / out=325 / cr=0 / cc=34998) を流し込んでみます。
+`analyzer.cost.calculate_message_cost(model, in, out, cr, cc, cc_1h=0)` は副作用なしの関数です。第 1 章で見た 1 件目 (opus-4-7, in=6 / out=325 / cr=0 / cc=34998) を流し込んでみます。
 
 ```bash
 python3 -c "
@@ -166,6 +167,8 @@ breakdown:
   cache_create 34998 * $6.25 /1M = 0.218738
 ```
 
+`cc_1h` を省略すると、cache write は全量 5m 単価で計算されます。
+
 数式の本体はこの 1 行に集約されます (`analyzer.cost.calculate_message_cost`):
 
 ```python
@@ -173,7 +176,8 @@ cost = (
     (input_tokens         / 1_000_000) * p.input
   + (output_tokens        / 1_000_000) * p.output
   + (cache_read_tokens    / 1_000_000) * p.cache_read
-  + (cache_creation_tokens / 1_000_000) * p.cache_creation
+  + ((cache_creation_tokens - cache_creation_1h_tokens) / 1_000_000) * p.cache_creation
+  + (cache_creation_1h_tokens / 1_000_000) * p.cache_creation_1h
 )
 return round(cost, 4)
 ```
@@ -225,7 +229,7 @@ claude-future-model-99            input=$ 3.00  output=$ 15.00  cache_read=$0.30
 - `claude-opus-4` ($15) と `claude-opus-4-5` ($5) は **3 倍違う**。longest-match を取り違えると致命的なので、`_get_pricing` は `model.startswith(p + "-")` (= 末尾 `-` 付き) で token-boundary 比較してから `max(matches, key=len)` で勝者を選ぶ
 - `claude-future-model-99` のような未知 model は Sonnet 4.6 の rate にフォールバックします。新 model 登場で UI が空になったり例外で落ちたりしないための **silent な安全側設計**
 
-> ⚠️ 価格は 2026-05-06 に Anthropic 公式 docs (`https://platform.claude.com/docs/en/about-claude/pricing`) から目視で pin した値です。改定時は `analyzer/cost.py` の `MODEL_PRICING` dict と docstring の対応表の更新が必要です。
+> ⚠️ 価格は Anthropic 公式 docs (`https://platform.claude.com/docs/en/about-claude/pricing`) から目視で pin した値です (最終確認 2026-12-24)。改定時は `analyzer/cost.py` の `MODEL_PRICING` dict と docstring の対応表の更新が必要です。
 
 ---
 
@@ -245,6 +249,7 @@ def calculate_session_cost(events_for_session):
             int(ev.get("output_tokens") or 0),
             int(ev.get("cache_read_tokens") or 0),
             int(ev.get("cache_creation_tokens") or 0),
+            int(ev.get("cache_creation_1h_tokens") or 0),
         )
     return round(total, 4)
 ```
@@ -370,9 +375,10 @@ print(json.dumps(rows, ensure_ascii=False, indent=2))"
 
 ## 第 6 章: 既知の制限 ⚠️
 
-コストは **実測 token × 価格表掛け算による参考値** で、3 つの既知の under/over-estimate ポイントがあります (`analyzer/cost.py` module docstring に列挙)。
+コストは **実測 token × 価格表掛け算による参考値** で、4 つの既知の under/over-estimate ポイントがあります (`analyzer/cost.py` module docstring に列挙)。
 
-- **5-minute cache write のみ採用**: Anthropic は 5m / 1h で cache write 単価が違う (5m: 1.25x base、1h: 2x base)。transcript の `cache_creation_input_tokens` には TTL の区別が無いので default の 5m を採用。1h cache を多用するワークロードでは under-estimate になる
+- **TTL 内訳の無いイベントは 5m 単価**: Anthropic は 5m / 1h で cache write 単価が違う (5m: 1.25x base、1h: 2x base)。`cache_creation_1h_tokens` があれば 1h 分を 1h 単価で計算するが、導入前に記録されたイベントや内訳の無い transcript では TTL を判別できないので、全量を 5m 単価とする。1h cache を使っていた期間は under-estimate になる
+- **Haiku 5.5 の 100K 超料金は未適用**: prompt が 100,000 token を超えると全単価が 5 倍になるが、常に 100K 以下の単価で計算するため under-estimate になる
 - **`inference_geo` の 1.1x multiplier 未適用**: data-residency 機能 (US-only routing) 使用時は +10% 課金されるが、デフォルトは global routing なので大半は影響なし。`assistant_usage.inference_geo` には raw 値が記録されているので、将来 issue で乗算するときの土台はある
 - **価格改定で過去値も動く**: 価格表は `analyzer.cost.MODEL_PRICING` でコード直書き。**DB / event log に snapshot しない方針** なので、Anthropic が値下げ・値上げすると過去レポートの数字も自動で動く (= 監査用途には不適、あくまで参考値)
 

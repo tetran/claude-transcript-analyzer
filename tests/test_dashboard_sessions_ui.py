@@ -710,3 +710,13 @@ class TestSessionsHelpPopVerbatim:
         if 'session_start' in body:
             assert '集計対象外' in body, \
                 "hp-sessions に session_start 起点 claim が残るが集計対象外 note が無い"
+
+    def test_hp_tokens_body_matches_cache_rates(self):
+        """hp-tokens の倍率 claim が価格表と一致する (Issue #139)。"""
+        template = _load_template()
+        idx = template.index('id="hp-tokens"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert 'モデルにより input の 1/10〜1/40 の単価' in body
+        assert '5 分 cache は input の 1.25 倍、1 時間 cache は 2 倍の単価' in body
+        assert '内訳の記録が無い分は 5 分として計算' in body

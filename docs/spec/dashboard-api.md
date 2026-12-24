@@ -854,11 +854,14 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
   両方とも `null` (= UI 側「進行中」pill の trigger)
 - `models`: `{model_name: assistant_usage event 数}`。1 session 内の `/model`
   切替も per-message 単位で正しく count される
-- `tokens`: 4 dimension の session 内合計 (`int`)
+- `tokens`: 4 dimension の session 内合計 (`int`)。`cache_creation` は 5m + 1h の
+  合計で、TTL 内訳は出力しない
 - `estimated_cost_usd`: model 別 rate 適用 → reduce 合算 (=
   `analyzer.cost.calculate_session_cost()`)。**実測 token × 価格表掛け算による
   参考値** で、価格改定で過去値も動く (`docs/reference/cost-calculation-design.md`
-  §4)。4 桁丸め (USD 0.0001 = 1/100 セント)
+  §4)。4 桁丸め (USD 0.0001 = 1/100 セント)。
+  cache write は `cache_creation_1h_tokens` 分を 1h 単価、残りを 5m 単価で計算する
+  (内訳の無い event は全量 5m 単価)
 - `service_tier_breakdown`: `{tier_name: assistant_usage event 数}`。
   `service_tier` 欠損 / null の event は **breakdown に出さない** (real value
   のみ集計、real-world data quirks をそのまま見せる)
@@ -876,7 +879,7 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 ### 価格表 / 未知 model fallback
 
 - 価格表 (per-1M-token rate) は `analyzer.cost.MODEL_PRICING` に pin
-  (出典は同 module docstring 参照 — 2026-05-06 時点
+  (出典は同 module docstring 参照 — 2026-12-24 時点
   `https://platform.claude.com/docs/en/about-claude/pricing` から verbatim)
 - 未知 model は **Sonnet 4.6 fallback** で計算 (silent、UI を毒さない)
 - date-suffix 付き ID (`claude-haiku-4-5-20251001` 等) は token-boundary prefix
@@ -946,7 +949,7 @@ messages × cost の二軸 distribution を返す。
   family 文字列に解決 (substring match `fable` → `opus` → `haiku` → `sonnet` の優先順、
   未知 model は sonnet fallback)。client 側の `inferModelFamily`
   (`45_renderers_sessions.js`) と semantics を 1:1 一致
-- per-event cost: `analyzer.cost.calculate_message_cost(model, in, out, cr, cc)`
+- per-event cost: `analyzer.cost.calculate_message_cost(model, in, out, cr, cc, cc_1h)`
   と同じ rate 表 (= 価格表 drift しない)
 - 各 family の `messages` / `cost_usd` を sum、`messages_pct` / `cost_pct` は
   total に対する比率 (server 側で **丸めない**、UI 側で `Math.round(pct*100)`)

@@ -46,6 +46,7 @@ def _assistant_record(msg_id: str, ts: str, *,
                       input_tokens: int = 100, output_tokens: int = 50,
                       cache_read_input_tokens: int = 0,
                       cache_creation_input_tokens: int = 0,
+                      cache_creation: dict | None = None,
                       service_tier: str | None = "<unset>",
                       inference_geo: str | None = "<unset>"):
     """assistant role transcript record factory.
@@ -59,6 +60,8 @@ def _assistant_record(msg_id: str, ts: str, *,
         "cache_read_input_tokens": cache_read_input_tokens,
         "cache_creation_input_tokens": cache_creation_input_tokens,
     }
+    if cache_creation is not None:
+        usage["cache_creation"] = cache_creation
     if service_tier != "<unset>":
         usage["service_tier"] = service_tier
     if inference_geo != "<unset>":
@@ -275,6 +278,40 @@ class TestModelSwitchInSession(_BaseFixture):
             [e["model"] for e in au],
             ["claude-opus-4-7", "claude-haiku-4-5", "claude-haiku-4-5"],
         )
+
+
+class TestCacheCreation1hCaptured(_BaseFixture):
+    """Issue #139: cache write の TTL 内訳 (1h 分) を記録する。"""
+
+    def _record_one(self, **kwargs):
+        _write_jsonl(self.transcript, [
+            _assistant_record("m1", "2026-05-01T10:00:00.000Z",
+                              cache_creation_input_tokens=1000, **kwargs),
+        ])
+        self.run_hook(self.make_payload())
+        return self.assistant_usage_events()[0]
+
+    def test_1h_tokens_recorded_as_subset_of_total(self):
+        ev = self._record_one(cache_creation={
+            "ephemeral_5m_input_tokens": 300, "ephemeral_1h_input_tokens": 700,
+        })
+        self.assertEqual(ev["cache_creation_tokens"], 1000)
+        self.assertEqual(ev["cache_creation_1h_tokens"], 700)
+
+    def test_observed_zero_is_distinct_from_missing_breakdown(self):
+        ev = self._record_one(cache_creation={
+            "ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 0,
+        })
+        self.assertEqual(ev["cache_creation_1h_tokens"], 0)
+
+    def test_missing_breakdown_recorded_as_null(self):
+        ev = self._record_one()
+        self.assertEqual(ev["cache_creation_tokens"], 1000)
+        self.assertIsNone(ev["cache_creation_1h_tokens"])
+
+    def test_malformed_breakdown_recorded_as_null(self):
+        ev = self._record_one(cache_creation="unexpected")
+        self.assertIsNone(ev["cache_creation_1h_tokens"])
 
 
 class TestServiceTierCaptured(_BaseFixture):
