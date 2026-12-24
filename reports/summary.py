@@ -17,8 +17,8 @@ DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
 
 _COST_DISCLAIMER = "※ 実測 token × 価格表掛け算による参考値。価格改定で過去値も動きます。"
 
-# Notification.notification_type は公式仕様で `permission`、過去実装/テストでは `permission_prompt` を観測。
-# 両方を許可ダイアログ系としてカウントする。
+# 公式仕様の値は `permission_prompt`。`permission` は公式仕様に無いが、
+# 過去の記録と archive に残っていれば数えられるよう外さない (Issue #165)。
 _PERMISSION_NOTIFICATION_TYPES = frozenset({"permission", "permission_prompt"})
 
 
