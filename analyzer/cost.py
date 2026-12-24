@@ -199,6 +199,21 @@ def calculate_message_cost(
     return round(cost, 4)
 
 
+def calculate_event_cost(ev: dict) -> float:
+    """`assistant_usage` event 1 件の cost (USD) を返す純関数。
+
+    集計側は field を自分で取り出さず、必ずこれを使う。field の欠損 / null は 0 とする。
+    """
+    return calculate_message_cost(
+        ev.get("model") or "",
+        int(ev.get("input_tokens") or 0),
+        int(ev.get("output_tokens") or 0),
+        int(ev.get("cache_read_tokens") or 0),
+        int(ev.get("cache_creation_tokens") or 0),
+        int(ev.get("cache_creation_1h_tokens") or 0),
+    )
+
+
 _FAMILY_CANONICAL_ORDER = ("fable", "opus", "sonnet", "haiku")
 
 
@@ -282,14 +297,7 @@ def aggregate_model_distribution(events: list[dict]) -> dict:
         model = ev.get("model", "") or ""
         fam = infer_model_family(model)
         messages[fam] += 1
-        cost[fam] += calculate_message_cost(
-            model,
-            int(ev.get("input_tokens") or 0),
-            int(ev.get("output_tokens") or 0),
-            int(ev.get("cache_read_tokens") or 0),
-            int(ev.get("cache_creation_tokens") or 0),
-            int(ev.get("cache_creation_1h_tokens") or 0),
-        )
+        cost[fam] += calculate_event_cost(ev)
 
     messages_total = sum(messages.values())
     cost_total = round(sum(cost.values()), 4)
@@ -318,20 +326,13 @@ def calculate_session_cost(events_for_session: list[dict]) -> float:
 
     cost-calculation-design.md §5 の「model 別集約 → reduce 合算」を踏襲: 各 event は
     既に model 単位の (token, rate) ペアを持つので、per-event cost を sum するだけで
-    混在 sum の罠を踏まない (= `calculate_message_cost` 内で model 別 rate が当たる)。
+    混在 sum の罠を踏まない (= `calculate_event_cost` 内で model 別 rate が当たる)。
     """
     total = 0.0
     for ev in events_for_session:
         if not is_model_usage(ev):
             continue
-        total += calculate_message_cost(
-            ev.get("model", ""),
-            int(ev.get("input_tokens") or 0),
-            int(ev.get("output_tokens") or 0),
-            int(ev.get("cache_read_tokens") or 0),
-            int(ev.get("cache_creation_tokens") or 0),
-            int(ev.get("cache_creation_1h_tokens") or 0),
-        )
+        total += calculate_event_cost(ev)
     return round(total, 4)
 
 
@@ -397,7 +398,6 @@ def _build_session_row(
         out_t = int(u.get("output_tokens") or 0)
         cr_t = int(u.get("cache_read_tokens") or 0)
         cc_t = int(u.get("cache_creation_tokens") or 0)
-        cc_1h_t = int(u.get("cache_creation_1h_tokens") or 0)
         tokens["input"] += in_t
         tokens["output"] += out_t
         tokens["cache_read"] += cr_t
@@ -408,7 +408,7 @@ def _build_session_row(
         if tier:
             service_tier_breakdown[tier] = service_tier_breakdown.get(tier, 0) + 1
 
-        cost_total += calculate_message_cost(m, in_t, out_t, cr_t, cc_t, cc_1h_t)
+        cost_total += calculate_event_cost(u)
 
     return {
         "session_id": session_id,
