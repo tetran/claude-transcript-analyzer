@@ -134,8 +134,7 @@ class TestVerifySession:
     def _alerts_for(self, usage_file: Path, tmp_path: Path, slash_rows: int) -> list[dict]:
         from hooks import verify_session
 
-        transcript = verify_session._transcript_path(tmp_path / "home", "/w/proj", "s1")
-        transcript.parent.mkdir(parents=True)
+        transcript = tmp_path / "s1.jsonl"
         row = {
             "type": "user",
             "sessionId": "s1",
@@ -145,7 +144,7 @@ class TestVerifySession:
         }
         transcript.write_text((json.dumps(row) + "\n") * slash_rows, encoding="utf-8")
         alerts_file = tmp_path / "alerts.jsonl"
-        verify_session.handle_stop("s1", "/w/proj", tmp_path / "home", usage_file, alerts_file)
+        verify_session.handle_stop("s1", "/w/proj", transcript, usage_file, alerts_file)
         return read_hot_tier(alerts_file)
 
     def test_two_invocations_match_two_records(self, usage_file, tmp_path):

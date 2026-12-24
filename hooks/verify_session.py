@@ -10,7 +10,6 @@ Stop hook: セッション終了時にトランスクリプトと usage.jsonl �
 
 import json
 import os
-import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -25,35 +24,9 @@ _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.js
 _DEFAULT_ALERTS_FILE = (
     Path.home() / ".claude" / "transcript-analyzer" / "health_alerts.jsonl"
 )
-_DEFAULT_CLAUDE_HOME = Path.home() / ".claude"
 
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_DATA_FILE)))
 ALERTS_FILE = Path(os.environ.get("HEALTH_ALERTS_JSONL", str(_DEFAULT_ALERTS_FILE)))
-CLAUDE_HOME = Path(os.environ.get("CLAUDE_HOME", str(_DEFAULT_CLAUDE_HOME)))
-
-
-_CWD_ENCODE_PATTERN = re.compile(r"[/\\:.]")
-
-
-def _encode_cwd(cwd: str) -> str:
-    """Claude Code 本体のトランスクリプトディレクトリ命名規則に揃えてエンコード。
-
-    `/`, `\\`, `:`, `.` を全て `-` に変換する。実機 `ls ~/.claude/projects/` で
-    確認: dot 入り cwd (例: `/Users/foo/.worktrees/...`) はディレクトリ名側で
-    `--worktrees-` のように両端ハイフン化されている。
-
-    例:
-      /Users/foo/myapp           → -Users-foo-myapp
-      /Users/foo/.worktrees/x    → -Users-foo--worktrees-x
-      /Users/foo/my.app/sub      → -Users-foo-my-app-sub
-      C:\\Users\\foo\\myapp      → C--Users-foo-myapp
-    """
-    return _CWD_ENCODE_PATTERN.sub("-", cwd)
-
-
-def _transcript_path(claude_home: Path, cwd: str, session_id: str) -> Path:
-    """トランスクリプトのパスを返す (Claude Code 本体のエンコード規則準拠)。"""
-    return claude_home / "projects" / _encode_cwd(cwd) / f"{session_id}.jsonl"
 
 
 def _load_usage_events_for_session(usage_file: Path, session_id: str) -> list[dict]:
@@ -131,20 +104,19 @@ def _build_missing_samples(
 def handle_stop(
     session_id: str,
     cwd: str,
-    claude_home: Path | None = None,
+    transcript_path: Path,
     usage_file: Path | None = None,
     alerts_file: Path | None = None,
 ) -> None:
     """Stop hook の処理本体。トランスクリプトと usage.jsonl を照合してアラートを記録する。"""
-    if claude_home is None:
-        claude_home = CLAUDE_HOME
     if usage_file is None:
         usage_file = DATA_FILE
     if alerts_file is None:
         alerts_file = ALERTS_FILE
 
-    transcript_path = _transcript_path(claude_home, cwd, session_id)
+    # アラートにはしない: 記録漏れではなく、transcript を保存しない設定でも起きる
     if not transcript_path.exists():
+        print(f"WARN: verify_session: transcript not found: {transcript_path}", file=sys.stderr)
         return
 
     transcript_events = _scan_transcript_file(transcript_path)
@@ -206,7 +178,13 @@ def main() -> None:
         print("WARN: verify_session: session_id missing in payload", file=sys.stderr)
         return
 
-    handle_stop(session_id=session_id, cwd=cwd)
+    # cwd からは組み立てない: セッション中に cwd が変わると、別のディレクトリを指す
+    transcript_path = payload.get("transcript_path", "")
+    if not transcript_path:
+        print("WARN: verify_session: transcript_path missing in payload", file=sys.stderr)
+        return
+
+    handle_stop(session_id=session_id, cwd=cwd, transcript_path=Path(transcript_path))
 
 
 if __name__ == "__main__":
