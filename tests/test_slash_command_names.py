@@ -139,7 +139,7 @@ class TestVerifySession:
             "type": "user",
             "sessionId": "s1",
             "cwd": "/w/proj",
-            "timestamp": "2026-01-01T00:00:00.000Z",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "message": {"role": "user", "content": "<command-name>/p:a</command-name>"},
         }
         transcript.write_text((json.dumps(row) + "\n") * slash_rows, encoding="utf-8")

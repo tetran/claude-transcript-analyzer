@@ -281,6 +281,7 @@ class TestHandleStop:
                                     [make_task_block("Explore")] * 2),
             ],
             usage_events=[
+                make_usage_event("session_start", session_id, timestamp="2026-03-01T09:59:00+00:00"),
                 # usage: skill_tool 2 件 (1 件不足) + subagent_start 0 件 (2 件不足)
                 make_usage_event("skill_tool", session_id, skill="commit", args=""),
                 make_usage_event("skill_tool", session_id, skill="commit", args=""),
@@ -468,3 +469,69 @@ class TestTranscriptLocation:
         })
         assert alerts == []
         assert "transcript not found" in capsys.readouterr().err
+
+
+class TestEventsHooksCouldNotRecord:
+    """Issue #142: hook が記録できたはずのない event を、記録漏れとみなさない。"""
+
+    SESSION = "s1"
+    CWD = "/Users/foo/myapp"
+
+    def _alerts(self, tmp_path: Path, transcript_rows: list[dict], usage_events: list[dict]) -> list[dict]:
+        transcript_path = tmp_path / "s1.jsonl"
+        write_jsonl(transcript_path, transcript_rows)
+        usage_file = tmp_path / "usage.jsonl"
+        write_jsonl(usage_file, usage_events)
+        alerts_file = tmp_path / "health_alerts.jsonl"
+        vs.handle_stop(self.SESSION, self.CWD, transcript_path, usage_file, alerts_file)
+        return read_jsonl(alerts_file)
+
+    def _row(self, row_type: str, content, timestamp: str = "2026-03-01T10:00:00.000Z", **fields) -> dict:
+        return {
+            **make_transcript_row(row_type, self.SESSION, self.CWD, content),
+            "timestamp": timestamp,
+            **fields,
+        }
+
+    def _usage(self, event_type: str, timestamp: str = "2026-03-01T09:00:00+00:00", **fields) -> dict:
+        return make_usage_event(event_type, self.SESSION, timestamp=timestamp, **fields)
+
+    def test_history_before_the_first_record_is_ignored(self, tmp_path):
+        """fork 元の履歴 / プラグイン導入前の履歴 / archive に移った分"""
+        alerts = self._alerts(
+            tmp_path,
+            [self._row("assistant", [make_skill_block("old")], "2026-03-01T08:00:00.000Z")],
+            [self._usage("session_start", source="fork")],
+        )
+        assert alerts == []
+
+    def test_miss_after_the_first_record_is_reported(self, tmp_path):
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("assistant", [make_skill_block("old")], "2026-03-01T08:00:00.000Z"),
+                self._row("assistant", [make_skill_block("new")], "2026-03-01T10:00:00.000Z"),
+            ],
+            [self._usage("session_start", source="fork")],
+        )
+        assert [a["missing_count"] for a in alerts] == [1]
+
+    def test_assistant_usage_does_not_mark_the_start_of_recording(self, tmp_path):
+        """assistant_usage の timestamp は hook の実行時刻でなく、transcript からの写し"""
+        alerts = self._alerts(
+            tmp_path,
+            [self._row("assistant", [make_skill_block("old")], "2026-03-01T08:00:00.000Z")],
+            [
+                self._usage("assistant_usage", "2026-03-01T08:00:00+00:00"),
+                self._usage("session_start", source="fork"),
+            ],
+        )
+        assert alerts == []
+
+    def test_transcript_row_without_timestamp_is_still_checked(self, tmp_path):
+        alerts = self._alerts(
+            tmp_path,
+            [self._row("assistant", [make_skill_block("x")], "")],
+            [self._usage("session_start")],
+        )
+        assert [a["missing_count"] for a in alerts] == [1]

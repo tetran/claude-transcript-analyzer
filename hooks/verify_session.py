@@ -18,6 +18,7 @@ from pathlib import Path
 # analyzer パッケージを import するため repo root を sys.path に追加
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from analyzer.rescan.assistant_usage import _parse_iso  # noqa: E402
 from analyzer.rescan.transcripts import _scan_transcript_file  # noqa: E402
 
 _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
@@ -45,6 +46,31 @@ def _load_usage_events_for_session(usage_file: Path, session_id: str) -> list[di
         if ev.get("session_id") == session_id:
             events.append(ev)
     return events
+
+
+def _recording_started_at(usage_events: list[dict]) -> datetime | None:
+    """このセッションで hook が最初に記録した時刻。
+
+    assistant_usage は除く: timestamp が hook の実行時刻でなく、transcript からの写し。
+    """
+    recorded_at = [
+        _parse_iso(ev.get("timestamp", ""))
+        for ev in usage_events
+        if ev.get("event_type") != "assistant_usage"
+    ]
+    return min((t for t in recorded_at if t), default=None)
+
+
+def _since(events: list[dict], started_at: datetime | None) -> list[dict]:
+    """記録開始より前の event を除く。
+
+    fork 元からの写し、プラグイン導入前、archive 済みの履歴は usage.jsonl に無くて正しい。
+    """
+    # 記録が 1 件も無いときは絞らない: hook が全く動いていない異常を見逃す
+    if started_at is None:
+        return events
+    timed = [(_parse_iso(ev.get("timestamp", "")), ev) for ev in events]
+    return [ev for t, ev in timed if t is None or t >= started_at]
 
 
 def _alert_fingerprint(session_id: str, missing_types: list[str]) -> str:
@@ -119,8 +145,10 @@ def handle_stop(
         print(f"WARN: verify_session: transcript not found: {transcript_path}", file=sys.stderr)
         return
 
-    transcript_events = _scan_transcript_file(transcript_path)
     usage_events = _load_usage_events_for_session(usage_file, session_id)
+    transcript_events = _since(
+        _scan_transcript_file(transcript_path), _recording_started_at(usage_events)
+    )
 
     # timestamp を除いたイベント種別ごとの件数で照合
     transcript_counter = Counter(ev.get("event_type", "") for ev in transcript_events)
