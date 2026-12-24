@@ -236,26 +236,21 @@ Hook スクリプトは標準入力で JSON を受け取る。共通フィール
 | `command_name` | string | スキル名（`/` プレフィクスは付かないことがある） |
 
 1 回の起動で両方とも発火し、順序は Claude Code の版によって変わる（v2.1.358 の実測では submit が先）。
-`record_skill.py` は記録時に `source: "expansion" | "submit"` と、payload にあれば `prompt_id` を付与し、**先に記録した 1 件だけを残す**。後から来た hook は、次をすべて満たす記録があれば追記しない：
+`record_skill.py` は `source: "expansion" | "submit"` と、payload にあれば `prompt_id` を付与し、先に来た hook が `user_slash_command` を記録する。後から来た hook は、次をすべて満たす記録があれば、代わりに**件数に数えない** `slash_command_pair` を追記する：
 
 1. `session_id` が同じで、`source` が**反対側**（同じ hook 同士は連打なので、それぞれ記録する。`source` の無い旧記録は expansion とみなす）
 2. コマンド名が対応する。`/name` と打つと expansion 側だけ `/plugin:name` に解決されることがあるため、この組も一致とみなす
 3. 双方に `prompt_id` があれば、その値が一致する。どちらかに無ければ、`timestamp` の差が 5 秒以内
+4. まだ他の hook と対応付けられていない（1 件の記録が打ち消す相手は 1 件だけ。`/a /a` や `/a /plugin:a` は 2 件になる）
 
 `prompt_id` は仕様上「処理中のユーザー prompt の識別子」とだけ書かれ、両イベントで同値になるとは明記されていない。v2.1.358 の対話モードと headless の両方で同値になることを実測した。
 `prompt_id` だけでは対応付けられない。対話モードで `/a /b` と続けて打つと、1 つの `prompt_id` に対して submit が 1 回、expansion がコマンドごとに発火するため、名前の照合が要る。
 
-両 hook は別プロセスで動くので、確認と追記は `analyzer/hot_append.py` の `append_event_unless` が 1 つの排他 lock の中で行う。
+両 hook は別プロセスで動くので、確認と追記は `analyzer/hot_append.py` の `append_derived_event` が 1 つの排他 lock の中で行う。
 
-> **残る名前**: submit が先に記録されると `skill` は**入力されたままの名前**になる。plugin のコマンドを `/name` と短く打った起動は `/name` で残り、transcript（rescan）側の `/plugin:name` とは一致しない。
->
-> **既知の制約 (mixed-mode dedup)**: `prompt_id` が無い環境では時間窓で判定するため、1 回目が expansion+submit の両方、2 回目が片方だけ発火すると、5 秒以内の 2 回目が 1 回目の記録と対応付けられて undercount になりうる。`prompt_id` があれば起きない。
->
-> **structural limit と implementation choice の区別**: 上記の undercount は **structural limit**（schema 変更なしには直せない構造的制約）であって implementation の選び方ミスではない。append-only ログ + write-time dedup の組み合わせは「skip した record は downstream から見えない / skip 自体も検出できない」という一方通行を不可避に伴う。
->
-> **構造的に正しい代替案 (どちらも schema 変更を伴うため次バージョンスコープ)**:
-> - **(a) record + mark**: skip せずに全 record を残し、`superseded_by_<event>` 等のマーカーフィールドで downstream filter する。コスト：1 record あたり 1 フィールド増。利得：dedup の判断を後段に移譲できて recoverable
-> - **(b) skip イベント自体を残す**: `dedup_skipped` イベントを毎回 emit しておき、count metric が「実発火 + skip」として完全に保存される
+**解決後の名前**: submit が先に記録した `skill` は入力されたままの名前（`/name`）で、追記のみのログでは書き換えられない。`slash_command_pair` が解決後の名前（`/plugin:name`）を持ち、`analyzer/slash_command.py` の `resolve_slash_commands` が読み替える。dashboard と reports は event の読み込み時に必ずこれを通す。`usage.jsonl` を直接読む新しい読み手も同じ関数を通すこと。
+
+> **既知の制約**: `prompt_id` が無い環境で、submit だけが発火した起動と expansion だけが発火した同名の起動が 5 秒以内に続くと、1 回の起動とみなして 1 件少なく数える。
 >
 > **設計時の判断ルール**: write-time dedup を入れる前に「downstream の任意の count metric が 5% skip されたら何が壊れるか」を必ず先に問う。「count metric が壊れる」が答えなら write-time dedup を採用せず record + mark に倒す。schema 変更は rescan_transcripts / dashboard / exporter まで波及するため、**現 PR で fix せず次バージョンスコープに defer する**判断も併せて取る（後からの schema 変更コストの方が、確定的な undercount 1 ケースより高い）。
 
@@ -365,6 +360,7 @@ dedup する。fingerprint 衝突時は **既存 archive 側を採用** (immutab
 | `subagent_lifecycle_start` | `subagent_type` |
 | `subagent_stop` | `subagent_id` |
 | `user_slash_command` | `skill`, `source` (旧 schema 欠落時は `"expansion"` で吸収) |
+| `slash_command_pair` | `recorded_skill` |
 | `skill_tool` | `skill` (tier 1 が tool_use_id 欠落時の fallback) |
 | `subagent_start` | `subagent_type` (tier 1 が tool_use_id 欠落時の fallback) |
 

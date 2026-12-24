@@ -617,7 +617,7 @@ aggregator は **共通の正規化規則** で skill 名を扱う:
 | event_type | `skill` フィールドの形 |
 |-----------|---------------------|
 | `skill_tool` | `"codex-review"` (先頭 `/` なし、`tool_input.skill` 由来) |
-| `user_slash_command` | `"/codex-review"` (先頭 `/` あり、`command_name` 由来) |
+| `user_slash_command` | `"/codex-review"` (先頭 `/` あり。`UserPromptExpansion` があれば `command_name` 由来の解決後の名前、無ければ入力されたままの名前) |
 
 → aggregator 内で `lstrip("/")` を適用し、**先頭の `/` を全て剥がして** 同じ
 key にマージする (例: `"//foo"` も `"/foo"` も `"foo"` に正規化される)。
