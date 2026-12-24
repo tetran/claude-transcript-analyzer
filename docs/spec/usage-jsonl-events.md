@@ -63,7 +63,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
 
 // Subagent 終了（SubagentStop）
 // 実 hook payload に duration_ms / success は **存在しない** (Issue #100 / #93)。
-// 再開された agent は同じ subagent_id で start / stop を繰り返す。同 hook の多重発火 (最大 4 重) は集計時に除く。
+// 再開された agent は同じ subagent_id で start / stop を繰り返す。1 回の実行に stop が複数あれば、集計では最後の 1 件を使う。
 {"event_type": "subagent_stop", "subagent_type": "Explore", "subagent_id": "ad0bcda7e68431379",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:07:30+00:00",
  "agent_transcript_path": "/Users/.../projects/.../agent_....jsonl"}
@@ -141,6 +141,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
   集約する idempotent 保証。live hook (`hooks/record_assistant_usage.py`) と
   rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema / 同 dedup key を
   使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
+  Stop と SessionEnd の hook は重なりうるため、live hook は追記の直前に排他 lock を取り、
+  最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。
 - **transcript ↔ event field の key 名マッピング** (intentional な改名):
 
   | transcript の `message.usage.*` | event field |

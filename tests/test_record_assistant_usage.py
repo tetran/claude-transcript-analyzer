@@ -12,9 +12,12 @@
 """
 import json
 import sys
+import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -313,6 +316,83 @@ class TestTranscriptBeingWritten(_BaseFixture):
                     [e["message_id"] for e in self.assistant_usage_events()], ["m1", "m2"])
 
 
+class TestConcurrentHooks(_BaseFixture):
+    """Stop と SessionEnd が重なっても、同じ message は 1 件だけ記録する。"""
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"USAGE_JSONL_LOCK": str(self.tmpdir / "usage.lock")})
+        env.start()
+        self.addCleanup(env.stop)
+        _write_jsonl(self.usage_file, [{"event_type": "session_start", "session_id": "s1"}])
+        _write_jsonl(self.transcript, [
+            _assistant_record(f"m{i}", f"2026-05-01T10:00:0{i}.000Z") for i in range(5)
+        ])
+
+    def _call_before_reading_transcript(self, action):
+        """既存の記録を読み終えてから追記するまでの間に action を挟む。"""
+        from analyzer.rescan import assistant_usage
+        extract = assistant_usage._extract_assistant_usage
+
+        def act_then_extract(*args, **kwargs):
+            action()
+            return extract(*args, **kwargs)
+
+        return mock.patch.object(assistant_usage, "_extract_assistant_usage", act_then_extract)
+
+    def _message_ids(self):
+        return sorted(e["message_id"] for e in self.assistant_usage_events())
+
+    def test_overlapping_hooks_record_each_message_once(self):
+        # 両者が既存の記録を読み終えるまで、どちらも追記に進めない
+        both_have_read = threading.Barrier(2, timeout=30)
+        errors = []
+
+        def run(event_name):
+            try:
+                self.run_hook({**self.make_payload(), "hook_event_name": event_name})
+            except Exception as e:  # pylint: disable=broad-except
+                errors.append(e)
+
+        with self._call_before_reading_transcript(both_have_read.wait):
+            hooks = [threading.Thread(target=run, args=(name,)) for name in ("Stop", "SessionEnd")]
+            for hook in hooks:
+                hook.start()
+            for hook in hooks:
+                hook.join(timeout=60)
+        self.assertEqual(errors, [])
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+    def test_file_replaced_by_archive_before_append(self):
+        # archive は os.replace で差し替えるので、読み終えた位置は新しい file では意味を持たない
+        def record_then_archive():
+            padding = {"event_type": "session_start", "session_id": "x" * 500}
+            replacement = self.tmpdir / "usage.tmp"
+            _write_jsonl(replacement, [
+                {"event_type": "assistant_usage", "session_id": "s1", "message_id": "m0"},
+                padding,
+            ])
+            os.replace(replacement, self.usage_file)
+
+        with self._call_before_reading_transcript(record_then_archive):
+            self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+    def test_line_completed_after_first_read(self):
+        # 他の hook の追記を途中まで読んだ場合、その行は lock の中で読み直す
+        line = json.dumps({"event_type": "assistant_usage", "session_id": "s1", "message_id": "m0"})
+        with self.usage_file.open("a", encoding="utf-8") as f:
+            f.write(line[:20])
+
+        def finish_line():
+            with self.usage_file.open("a", encoding="utf-8") as f:
+                f.write(line[20:] + "\n")
+
+        with self._call_before_reading_transcript(finish_line):
+            self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+
 class TestDedupByMessageId(_BaseFixture):
     def test_double_invocation_no_duplicate(self):
         _write_jsonl(self.transcript, [
@@ -507,9 +587,9 @@ class TestModuleLevelExports(_BaseFixture):
         self.assertEqual(agent_id_from_filename(Path("other-foo.jsonl")), "")
 
 
-class TestExistingScanExistingStateUnchanged(_BaseFixture):
-    def test_scan_existing_state_still_returns_two_sets(self):
-        from analyzer.rescan.assistant_usage import _scan_existing_state
+class TestSnapshot(_BaseFixture):
+    def test_snapshot_has_dedup_keys_and_valid_agent_ids(self):
+        from analyzer.rescan.assistant_usage import _read_snapshot
         _write_jsonl(self.usage_file, [
             {"event_type": "assistant_usage", "session_id": "s1",
              "message_id": "m1", "timestamp": "2026-05-01T10:00:00+00:00"},
@@ -517,12 +597,9 @@ class TestExistingScanExistingStateUnchanged(_BaseFixture):
              "subagent_id": "agent1", "subagent_type": "Explore",
              "timestamp": "2026-05-01T10:00:01+00:00"},
         ])
-        result = _scan_existing_state(self.usage_file, "s1")
-        self.assertIsInstance(result, tuple)
-        self.assertEqual(len(result), 2)
-        existing_keys, valid_agent_ids = result
-        self.assertIn(("s1", "m1"), existing_keys)
-        self.assertIn("agent1", valid_agent_ids)
+        snapshot = _read_snapshot(self.usage_file, "s1")
+        self.assertEqual(snapshot.message_keys, {("s1", "m1")})
+        self.assertEqual(snapshot.valid_agent_ids, {"agent1"})
 
 
 if __name__ == "__main__":

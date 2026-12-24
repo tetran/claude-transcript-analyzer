@@ -25,7 +25,8 @@ usage.jsonl への lock 付き append (Issue #30 Phase A1 + codex 5th review P1
 設計上の不変条件:
 - 非競合 hot path の overhead は ~µs オーダー (lock acquire + write + release)
 - 競合時の wait は EX の hold duration で bounded。EX を取るのは archive_usage.py と
-  `append_derived_event` (slash コマンドの hook)。後者はファイル末尾の読み取りと 1 行の追記のみ
+  `append_derived_event` (slash コマンドの hook) / `append_selected_events` (assistant_usage の hook)。
+  hook 側は通常、ファイル末尾の読み取りと追記のみ
 - record_*.py 全てがこのモジュール経由で append することで lock の取りこぼしを防ぐ
 """
 import json
@@ -96,18 +97,21 @@ def _record_drop_alert(event: dict) -> None:
         pass
 
 
-def _write_event_line(data_file: Path, event: dict) -> None:
+def _write_event_lines(data_file: Path, events: list[dict]) -> None:
+    if not events:
+        return
+    lines = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events)
     # newline="\n" 固定で Windows text mode の \r\n 変換を抑止 (Issue #24 踏襲)。
     with data_file.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        f.write(lines)
 
 
 def _append_under_lock(
     data_file: Path,
-    event: dict,
+    events: list[dict],
     lock_path: Optional[Path],
     acquire: Callable[..., None],
-    derive: Callable[[dict], dict],
+    select: Callable[[list[dict]], list[dict]],
 ) -> None:
     data_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -120,11 +124,12 @@ def _append_under_lock(
         except OSError:
             # 異常系: signal 起因等 / Windows LK_LOCK 10 秒超 retry 失敗。
             # silent drop よりは alert で観測可能にする。
-            _record_drop_alert(event)
+            for event in events:
+                _record_drop_alert(event)
             return
 
         try:
-            _write_event_line(data_file, derive(event))
+            _write_event_lines(data_file, select(events))
         finally:
             _lock.release(fd)
     finally:
@@ -146,7 +151,7 @@ def append_event(
     lock acquire が `OSError` で失敗した場合 (signal 起因等の異常系) のみ
     health_alerts.jsonl に drop alert を 1 行記録して silent return する。
     """
-    _append_under_lock(data_file, event, lock_path, _lock.acquire_shared, lambda ev: ev)
+    _append_under_lock(data_file, [event], lock_path, _lock.acquire_shared, lambda events: events)
 
 
 def append_derived_event(
@@ -161,4 +166,21 @@ def append_derived_event(
     SH では別プロセスの hook 同士が、互いの記録が無い状態を同時に読みうるため EX を取る。
     lock acquire 失敗時の扱いは `append_event` と同じ。
     """
-    _append_under_lock(data_file, event, lock_path, _lock.acquire_exclusive, derive)
+    append_selected_events(
+        data_file, [event], lambda events: [derive(ev) for ev in events], lock_path=lock_path
+    )
+
+
+def append_selected_events(
+    data_file: Path,
+    events: list[dict],
+    select: Callable[[list[dict]], list[dict]],
+    *,
+    lock_path: Optional[Path] = None,
+) -> None:
+    """`select(events)` の結果をまとめて追記する。`select` が読む既存の記録と追記は不可分。
+
+    EX を保持したまま `select` を呼ぶので、他の hook を待たせないよう読み取りは短くすること。
+    lock acquire 失敗時の扱いは `append_event` と同じ。
+    """
+    _append_under_lock(data_file, events, lock_path, _lock.acquire_exclusive, select)

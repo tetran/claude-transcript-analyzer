@@ -18,6 +18,7 @@ dedup:
 - `(session_id, message_id)` first-wins。既存 `usage.jsonl` を line scan して
   set 化、新規分のみ append。同 message_id を main / subagent 経路で二重観測
   しても 1 件に収束。
+- Stop と SessionEnd は重なりうるので、最後の確認と追記は 1 つの排他 lock の中で行う。
 
 silent contract: Stop hook をブロックしないため、parse error / IO error は
 全て silent skip (= sys.exit(0))。
@@ -28,9 +29,9 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, NamedTuple
 
-from analyzer.hot_append import append_event
+from analyzer.hot_append import append_selected_events
 
 _DEFAULT_PATH = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
@@ -145,33 +146,25 @@ def _extract_assistant_usage(
         yield ev
 
 
-def scan_dedup_keys(data_file: Path) -> set:
-    """全期間の `(session_id, message_id)` dedup set を返す (rescan / live 共用)。
-
-    session 引数を取らない: rescan は全 session 横断で dedup する必要があるため。
-    """
-    existing_keys: set = set()
-    if not data_file.exists():
-        return existing_keys
-    try:
-        text = data_file.read_text(encoding="utf-8")
-    except OSError:
-        return existing_keys
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
+def _parse_events(lines: list[bytes], event_types: frozenset[str]) -> Iterator[dict]:
+    markers = tuple(f'"{event_type}"'.encode() for event_type in event_types)
+    for line in lines:
+        # 全行の JSON parse は大きな usage.jsonl で遅いので、対象の種別を含む行だけ parse する
+        if not any(marker in line for marker in markers):
             continue
         try:
             ev = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
+        except ValueError:
             continue
-        if ev.get("event_type") == "assistant_usage":
-            sid = ev.get("session_id", "") or ""
-            mid = ev.get("message_id", "") or ""
-            if sid and mid:
-                existing_keys.add((sid, mid))
-    return existing_keys
+        if isinstance(ev, dict) and ev.get("event_type") in event_types:
+            yield ev
 
+
+def _message_key(ev: dict) -> tuple[str, str]:
+    return (ev.get("session_id") or "", ev.get("message_id") or "")
+
+
+_USAGE_EVENT_TYPES = frozenset({"assistant_usage"})
 
 # web-fetch の SubagentStart / SubagentStop は plugin の hook に届かないので、
 # PostToolUse(Agent) 由来の subagent_start も見る (Issue #141)
@@ -180,42 +173,71 @@ _AGENT_ID_EVENT_TYPES = frozenset(
 )
 
 
-def _scan_valid_agent_ids(data_file: Path, session_id: str) -> set:
+def _message_keys(lines: list[bytes]) -> set[tuple[str, str]]:
+    return {
+        key for key in map(_message_key, _parse_events(lines, _USAGE_EVENT_TYPES)) if all(key)
+    }
+
+
+def _valid_agent_ids(lines: list[bytes], session_id: str) -> set[str]:
     """当該 session の valid_agent_ids を返す (live hook 専用)。
 
     Issue #93 filter rule: subagent_type != "" の event に紐づく agent_id のみ。
     """
-    valid_agent_ids: set = set()
-    if not data_file.exists():
-        return valid_agent_ids
-    try:
-        text = data_file.read_text(encoding="utf-8")
-    except OSError:
-        return valid_agent_ids
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            ev = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        if ev.get("event_type") in _AGENT_ID_EVENT_TYPES:
-            if ev.get("session_id", "") != session_id:
-                continue
-            agent_id = ev.get("subagent_id", "") or ""
-            sub_type = ev.get("subagent_type", "") or ""
-            if agent_id and sub_type:
-                valid_agent_ids.add(agent_id)
-    return valid_agent_ids
+    return {
+        ev["subagent_id"]
+        for ev in _parse_events(lines, _AGENT_ID_EVENT_TYPES)
+        if ev.get("session_id") == session_id and ev.get("subagent_id") and ev.get("subagent_type")
+    }
 
 
-def _scan_existing_state(data_file: Path, session_id: str) -> tuple[set, set]:
-    """既存 `usage.jsonl` を 1 pass scan して dedup set + valid agent_ids を作る。
+def scan_dedup_keys(data_file: Path) -> set:
+    """全期間の `(session_id, message_id)` dedup set を返す (rescan 用)。
 
-    live hook 振る舞い不変の wrapper。内部で scan_dedup_keys + _scan_valid_agent_ids に dispatch。
+    session 引数を取らない: rescan は全 session 横断で dedup する必要があるため。
     """
-    return scan_dedup_keys(data_file), _scan_valid_agent_ids(data_file, session_id)
+    try:
+        return _message_keys(data_file.read_bytes().split(b"\n"))
+    except OSError:
+        return set()
+
+
+class _Snapshot(NamedTuple):
+    """ある時点の usage.jsonl から読み取った状態と、読み終えた位置。"""
+
+    message_keys: set[tuple[str, str]]
+    valid_agent_ids: set[str]
+    inode: int | None  # file がまだ無ければ None
+    offset: int  # 最後に読んだ完全な行の直後
+
+
+def _read_snapshot(data_file: Path, session_id: str) -> _Snapshot:
+    try:
+        with data_file.open("rb") as f:
+            inode = os.fstat(f.fileno()).st_ino
+            content = f.read()
+    except OSError:
+        return _Snapshot(set(), set(), None, 0)
+    # lock 無しで読むので、末尾は他の hook が書きかけの行かもしれない
+    offset = content.rfind(b"\n") + 1
+    lines = content[:offset].split(b"\n")
+    return _Snapshot(_message_keys(lines), _valid_agent_ids(lines, session_id), inode, offset)
+
+
+def _message_keys_added_since(data_file: Path, snapshot: _Snapshot) -> set[tuple[str, str]]:
+    """snapshot より後に記録された message の key。追記と同じ排他 lock の中で呼ぶ。
+
+    lock を短くするため、増えた分だけを読む。archive は file を差し替え、rescan の
+    --overwrite は短く書き直すので、そのときは位置が意味を持たず、全体を読み直す。
+    """
+    try:
+        with data_file.open("rb") as f:
+            stat = os.fstat(f.fileno())
+            if stat.st_ino == snapshot.inode and stat.st_size >= snapshot.offset:
+                f.seek(snapshot.offset)
+            return _message_keys(f.read().split(b"\n"))
+    except OSError:
+        return set()
 
 
 extract_assistant_usage = _extract_assistant_usage
@@ -253,7 +275,8 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
     cwd = payload.get("cwd", "") or ""
     project = _project_from_cwd(cwd)
 
-    existing_keys, valid_agent_ids = _scan_existing_state(data_file, session_id)
+    snapshot = _read_snapshot(data_file, session_id)
+    existing_keys = set(snapshot.message_keys)
 
     new_events: list[dict] = []
 
@@ -276,7 +299,7 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
     if sa_dir.is_dir():
         for sa_file in sorted(sa_dir.glob("agent-*.jsonl")):
             agent_id = _agent_id_from_filename(sa_file)
-            if not agent_id or agent_id not in valid_agent_ids:
+            if not agent_id or agent_id not in snapshot.valid_agent_ids:
                 # Issue #93 filter rule: type 入り invocation のみ
                 continue
             for ev in _extract_assistant_usage(
@@ -291,5 +314,11 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
                 existing_keys.add(key)
                 new_events.append(ev)
 
-    for ev in new_events:
-        append_event(data_file, ev)
+    if not new_events:
+        return
+
+    def drop_recorded_meanwhile(events: list[dict]) -> list[dict]:
+        recorded = _message_keys_added_since(data_file, snapshot)
+        return [ev for ev in events if _message_key(ev) not in recorded]
+
+    append_selected_events(data_file, new_events, drop_recorded_meanwhile)
