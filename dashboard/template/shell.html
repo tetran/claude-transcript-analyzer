@@ -585,7 +585,7 @@ __INCLUDE_STYLES__
                     <button class="help-btn" type="button" aria-label="トークン種別の説明" aria-expanded="false" aria-describedby="hp-tokens" data-help-id="hp-tokens">?</button>
                     <span class="help-pop" id="hp-tokens" role="tooltip" data-place="bottom">
                       <span class="pop-ttl">トークン種別</span>
-                      <span class="pop-body"><code>Input</code>: ユーザープロンプト + システムプロンプト + tool 結果 (cache 経由を除く)。<code>Output</code>: assistant 生成 (一番高い単価)。<code>Cache R</code>: prompt cache から読み出した token (input の 1/10 程度の単価)。<code>Cache C</code>: prompt cache に書き込まれた token (input の 1.25 倍の単価)。</span>
+                      <span class="pop-body"><code>Input</code>: ユーザープロンプト + システムプロンプト + tool 結果 (cache 経由を除く)。<code>Output</code>: assistant 生成 (一番高い単価)。<code>Cache R</code>: prompt cache から読み出した token (モデルにより input の 1/10〜1/40 の単価)。<code>Cache C</code>: prompt cache に書き込まれた token (5 分 cache は input の 1.25 倍、1 時間 cache は 2 倍の単価。内訳の記録が無い分は 5 分として計算)。</span>
                     </span>
                   </span>
                 </th>
