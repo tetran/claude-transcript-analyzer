@@ -130,7 +130,7 @@ for line in open('docs/walkthrough/fixtures/cost-sample.jsonl'):
 - `model` — assistant message を生成したモデル ID。**`/model` 切替があれば session 内でも値が変わる**のでメッセージ単位で記録する必要がある
 - `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_creation_tokens` — Anthropic の課金 4 軸。transcript 上は `cache_read_input_tokens` / `cache_creation_input_tokens` だが、hookでは `_input_tokens` サフィックスを `_tokens` に統一して保存している (`docs/spec/usage-jsonl-events.md` § assistant_usage の対応表)
 - `cache_creation_1h_tokens` — `cache_creation_tokens` (5m + 1h の合計) のうち 1h TTL 分。上の例は、この field の導入前 (Issue #139 より前) に記録されたイベントなので持っていない
-- `message_id` — `(session_id, message_id)` のペアで重複は先勝ちで保存。rescan 二重実行 / hook 再発火 / main + subagent 二重観測でも 1 件に集約する冪等性保証のためのキー
+- `message_id` — `(session_id, message_id)` のペア (rescan は `message_id`) で重複は先勝ちで保存。rescan 二重実行 / hook 再発火 / main + subagent 二重観測でも 1 件に集約する冪等性保証のためのキー
 - `service_tier` — `priority` / `standard` 等の値をそのまま使用。欠損時は `null`。Sessions ページの `service_tier_breakdown` の入力
 - `source` — `"main"` (メイン session transcript) / `"subagent"` (`<session>/subagents/agent-*.jsonl`) の 2 値。Issue #93 の `subagent_type == ""` フィルタを通った type あり呼び出しのみ subagent 経路に入る。
 

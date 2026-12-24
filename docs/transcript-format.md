@@ -387,19 +387,36 @@ tier 3 sha1 fallback の常時計算コストを避けられる。dispatch table
 
 ### `scripts/rescan_transcripts.py` との運用注意
 
-`rescan_transcripts.py` (v0.8.0 からデフォルトが append+dedup) で 180 日超の
-event を再 append すると、次回 archive job 実行時にまた archive へ移される。
-`assistant_usage` は `(session_id, message_id)` first-wins dedup で重複しない。
-その他 event (skill_tool / subagent_start 等) を確定的にクリーンにしたい場合は
-`--overwrite` flag を使う。
-
 ```bash
-# デフォルト (append + assistant_usage dedup)
+# デフォルト: まだ記録の無い event だけを追記する
 python3 scripts/rescan_transcripts.py
 
-# 全消し再生成 (旧 default / 確定的クリーン)
+# usage.jsonl を捨てて作り直す (Claude Code の session をすべて閉じてから実行する)
 python3 scripts/rescan_transcripts.py --overwrite
 ```
+
+デフォルトの追記は、何度実行しても、live hook の記録や archive に移った分と重なっても、件数が増えない (Issue #150)。対応付けの規則 (`analyzer/rescan/unrecorded.py`):
+
+| event | 対応付ける ID | transcript での場所 |
+|---|---|---|
+| `skill_tool` / `subagent_start` | `tool_use_id` | `tool_use` block の `id` |
+| `user_slash_command` | `prompt_id` | `turnPromptId`、無ければ `promptId` |
+| `assistant_usage` | `message_id` | `message.id` |
+| `session_start` | `session_id` | ファイル名 |
+
+- 件数は 1 対 1 で突き合わせる。同じ skill の連続実行や、1 つの `prompt_id` で 2 回起動する `/a /a` はそれぞれ残る。
+- **ID の無い旧 event** は、同じ `session_id` の同じ名前と 1 件ずつ対応付ける。時刻は使わない。旧 event が二重に記録されている session では、記録漏れを足し損ねることがある (増やさない側に倒している)。
+- **fork で写された履歴**は、fork 元の session の記録として 1 回だけ数える。写された行は `uuid` / `timestamp` / `tool_use` の `id` / `message.id` / `turnPromptId` が元のままで、`sessionId` と `promptId` だけが fork 先の値になる (v2.1.358 で確認)。
+- **結果の行 (`tool_result`) が無い `tool_use`** は取り込まない。実行中の tool は完了後に live hook が記録するため、先に取り込むと 2 件になる。`PostToolUse` は `tool_result` の行が書かれる前に発火する (v2.1.358 で確認)。
+- 既存の記録の読み取りは lock の外で行い、排他 lock の中では増えた分の確認と追記だけを行う。
+
+> **既知の制約**: fork 元の transcript が消えていて、写された slash コマンドの行に `turnPromptId` が無い場合 (`/a /b` の先頭の行など) は、fork 先の起動として 1 件増える。
+
+`--overwrite` は次の記録を失う。排他 lock で防げるのは、live hook の書き込みや archive job と混ざることだけ:
+
+- transcript から作れない記録 (`notification` / `session_end` / `compact_*` / `instructions_loaded` / 所要時間や成否など) の全部
+- transcript が残っていない過去の記録の全部 (archive 済みの分は archive に残る)
+- transcript を読み始めてから `usage.jsonl` を差し替えるまでに live hook が書いた記録。transcript にある分は、続けてデフォルトの追記を実行すれば戻る
 
 **rescan 直後に手動で `/usage-archive` を実行すると hot tier がすぐ整理される**
 が、自動連動は意図的にしていない (rescan は手動運用ツールという位置付け)。

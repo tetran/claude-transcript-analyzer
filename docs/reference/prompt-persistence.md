@@ -73,7 +73,7 @@ crash した、archive lock contention で `health_alerts.jsonl` に
 # 全 transcripts を rescan して usage.jsonl に追記 (v0.8.0 からデフォルト動作)
 python3 scripts/rescan_transcripts.py
 
-# 確定的にクリーンな再生成が要る場合 (全 event 種で重複なし)
+# usage.jsonl を捨てて作り直す場合 (transcript に無い記録は失われる)
 python3 scripts/rescan_transcripts.py --overwrite
 
 # その後、180 日超を archive に移して hot tier を整理
@@ -82,10 +82,10 @@ python3 scripts/archive_usage.py
 /usage-archive
 ```
 
-`rescan_transcripts.py` は **`assistant_usage` event について idempotent**
-(`(session_id, message_id)` first-wins、v0.8.0 から)。`skill_tool` /
-`subagent_start` / `user_slash_command` 等は dedup されないため、確定的に
-クリーンな再生成が要るときは `--overwrite` flag を使う。
+デフォルトの追記は **すべての event 種について idempotent** (Issue #150)。
+live hook の記録や archive に移った分とも重複しない。対応付けの規則と
+`--overwrite` で失われる記録は `docs/transcript-format.md` の
+「`scripts/rescan_transcripts.py` との運用注意」を参照。
 
 ---
 

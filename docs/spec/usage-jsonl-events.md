@@ -16,6 +16,9 @@ dispatch table) も `docs/transcript-format.md` に集約。
 - PostToolUse 系には `duration_ms` / `permission_mode` / `tool_use_id` / `success` が付加される。
   `subagent_start` の `duration_ms` だけは意味が異なる (下記「`subagent_start` 注意」)。
 - PostToolUseFailure 系には `success: false` と `error` / `is_interrupt` が付加される。
+- rescan が書く `skill_tool` / `subagent_start` / `user_slash_command` には、共通フィールドと名前のほかに、
+  live hook の記録と対応付ける ID (`tool_use_id` / `prompt_id`) だけがある。transcript に無ければキーごと省略。
+  対応付けの規則は `docs/transcript-format.md` を参照 (Issue #150)。
 
 ## イベント代表例
 
@@ -163,13 +166,15 @@ dispatch table) も `docs/transcript-format.md` に集約。
 
 ### `assistant_usage` 注意 (Issue #99 / v0.8.0〜)
 
-- **dedup key**: `(session_id, message_id)` の pair で **first wins**。rescan 二重実行 /
+- **dedup key**: live hook は `(session_id, message_id)` の pair、rescan は `message_id` で **first wins**。
+  rescan が session を見ないのは、fork 先の transcript に写された message を二重に数えないため。rescan 二重実行 /
   hook 再発火 / main + subagent 経路で同 `message_id` を二重観測しても 1 件に
   集約する idempotent 保証。live hook (`hooks/record_assistant_usage.py`) と
-  rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema / 同 dedup key を
-  使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
+  rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema を使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
   Stop と SessionEnd の hook は重なりうるため、live hook は追記の直前に排他 lock を取り、
-  最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。
+  最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。rescan も同じ手順を取る。
+- **fork した session (既知の制約)**: live hook は、fork 先の transcript に写された fork 元の message も
+  fork 先の session の分として記録する。そのため fork 前の token が、両方の session に計上される。
 - **transcript ↔ event field の key 名マッピング** (intentional な改名):
 
   | transcript の `message.usage.*` | event field |
