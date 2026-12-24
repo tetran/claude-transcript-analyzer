@@ -100,7 +100,7 @@
       }
       const pct = max ? (it.count/max*100) : 0;
       const meta = [];
-      if (it.failure_count > 0) meta.push('<span class="fail">FAIL ' + it.failure_count + ' (' + Math.round((it.failure_rate||0)*100) + '%)</span>');
+      if (it.failure_count > 0) meta.push('<span class="fail">' + (kind === 'subagent' ? 'LAUNCH FAIL ' : 'FAIL ') + it.failure_count + ' (' + Math.round((it.failure_rate||0)*100) + '%)</span>');
       if (it.avg_duration_ms != null) meta.push('avg ' + (it.avg_duration_ms>=1000? (it.avg_duration_ms/1000).toFixed(1)+'s':Math.round(it.avg_duration_ms)+'ms'));
       const metaHtml = meta.length ? '<div class="meta">' + meta.join(' · ') + '</div>' : '';
       // data-tip="rank" で行全体（gauge-bar / 名前 / meta 含む）を hover 対象にする

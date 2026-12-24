@@ -417,9 +417,33 @@ trade-off:
 percentile table 専用ではなく、Overview の subagent ranking や `reports/summary.py`
 (将来の `reports/summary.py` percentile 拡張) からも同じ schema を参照する。
 
+### `failure_count` / `failure_rate` の意味と画面の名称 (Issue #132)
+
+`subagent_ranking` と `subagent_failure_trend` の `failure_rate` は **起動失敗率** を表す。
+field 名は変えず、画面では起動の失敗だと分かる名称で表示する。
+
+| field | 画面の名称 |
+|---|---|
+| `subagent_failure_trend[].failure_rate` | Quality の「Subagent 起動失敗率 (週次)」 |
+| `subagent_ranking[].failure_count` / `failure_rate` | Overview の「Subagent 呼び出し」の `LAUNCH FAIL N (P%)`、tooltip の `launch fail` |
+
+`reports/summary.py` は同じ値を `launch_fail=` と表示する。`skill_ranking` の `failure_rate` は
+Skill の失敗率という別の指標で、画面も `FAIL` のまま。
+
+- 分子 (`failure_count`): `PostToolUseFailure(Task|Agent)` が届いた invocation。記録では
+  `subagent_start` の `success: false`
+- 分母 (`count`): 起動に失敗した分も含む全 invocation
+- 起動後の失敗は含まない: 非同期起動の `PostToolUse` は起動直後に届き、`SubagentStop` の payload には
+  成否を示す field が無い
+- 権限の拒否や入力の検証エラーでは `PostToolUseFailure` が発火しないため、分子に入らない
+- `PostToolUseFailure` の payload に失敗の段階を示す field は無い。集計は段階を判別せず、届いたものを
+  すべて数える
+- `tool_response.success` や `subagent_stop.success` が `false` の過去の event も分子に入る。現行の payload に
+  この 2 つは無い
+
 ## `subagent_failure_trend` (Issue #60, v0.7.0〜)
 
-subagent invocation の **週次 failure_rate trend**。Quality ページで折れ線描画される。
+subagent invocation の **週次 failure_rate (起動失敗率) trend**。Quality ページで折れ線描画される。
 
 ### 形
 
