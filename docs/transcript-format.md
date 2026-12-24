@@ -393,6 +393,9 @@ python3 scripts/rescan_transcripts.py
 
 # usage.jsonl を捨てて作り直す (Claude Code の session をすべて閉じてから実行する)
 python3 scripts/rescan_transcripts.py --overwrite
+
+# どちらも --dry-run を付けると、実際に書く件数だけを表示する
+python3 scripts/rescan_transcripts.py --dry-run
 ```
 
 デフォルトの追記は、何度実行しても、live hook の記録や archive に移った分と重なっても、件数が増えない (Issue #150)。対応付けの規則 (`analyzer/rescan/unrecorded.py`):
@@ -408,15 +411,22 @@ python3 scripts/rescan_transcripts.py --overwrite
 - **ID の無い旧 event** は、同じ `session_id` の同じ名前と 1 件ずつ対応付ける。時刻は使わない。旧 event が二重に記録されている session では、記録漏れを足し損ねることがある (増やさない側に倒している)。
 - **fork で写された履歴**は、fork 元の session の記録として 1 回だけ数える。写された行は `uuid` / `timestamp` / `tool_use` の `id` / `message.id` / `turnPromptId` が元のままで、`sessionId` と `promptId` だけが fork 先の値になる (v2.1.358 で確認)。
 - **結果の行 (`tool_result`) が無い `tool_use`** は取り込まない。実行中の tool は完了後に live hook が記録するため、先に取り込むと 2 件になる。`PostToolUse` は `tool_result` の行が書かれる前に発火する (v2.1.358 で確認)。
-- 既存の記録の読み取りは lock の外で行い、排他 lock の中では増えた分の確認と追記だけを行う。
+- 既存の記録の読み取りは lock の外で行い、排他 lock の中では増えた分の確認と追記だけを行う。追記が途中で失敗したら、元の size に戻す。
+- **読めない archive** があれば、何も書かずに中止する (exit 1)。archive 済みの分が分からないまま追記すると、その月が重複するため。
 
-> **既知の制約**: fork 元の transcript が消えていて、写された slash コマンドの行に `turnPromptId` が無い場合 (`/a /b` の先頭の行など) は、fork 先の起動として 1 件増える。
+> **既知の制約**: fork 元の transcript が消えていると、次の場合に、写された起動が fork 先の起動として増える。
+>
+> - 写された slash コマンドの行に `turnPromptId` が無い (`/a /b` の先頭の行など)
+> - 元の記録が ID の無い旧 event。session と名前で対応付けるので、`session_id` の変わった写しとは一致しない
 
-`--overwrite` は次の記録を失う。排他 lock で防げるのは、live hook の書き込みや archive job と混ざることだけ:
+`--overwrite` は、読めない transcript があるか、書く event が 1 件も無ければ (`--transcripts-dir` の打ち間違いなど)、`usage.jsonl` を変えずに中止する (exit 1)。読めなかった path は stderr に出す。
+
+作り直す場合は、次の記録を失う。排他 lock で防げるのは、live hook の書き込みや archive job と混ざることだけ:
 
 - transcript から作れない記録 (`notification` / `session_end` / `compact_*` / `instructions_loaded` / 所要時間や成否など) の全部
+- subagent の中からの skill / subagent の起動の全部。rescan は `subagents/` を起動として読まないため、デフォルトの追記を実行しても戻らない
 - transcript が残っていない過去の記録の全部 (archive 済みの分は archive に残る)
-- transcript を読み始めてから `usage.jsonl` を差し替えるまでに live hook が書いた記録。transcript にある分は、続けてデフォルトの追記を実行すれば戻る
+- transcript を読み始めてから `usage.jsonl` を差し替えるまでに live hook が書いた記録。このうち rescan が読む分は、続けてデフォルトの追記を実行すれば戻る
 
 **rescan 直後に手動で `/usage-archive` を実行すると hot tier がすぐ整理される**
 が、自動連動は意図的にしていない (rescan は手動運用ツールという位置付け)。
