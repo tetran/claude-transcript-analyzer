@@ -10,7 +10,6 @@ Stop hook: セッション終了時にトランスクリプトと usage.jsonl �
 
 import json
 import os
-import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -19,59 +18,131 @@ from pathlib import Path
 # analyzer パッケージを import するため repo root を sys.path に追加
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyzer.rescan.transcripts import _scan_transcript_file  # noqa: E402
+from analyzer.rescan.assistant_usage import _parse_iso  # noqa: E402
+from analyzer.rescan.transcripts import _extract_events_from_row  # noqa: E402
 
 _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 _DEFAULT_ALERTS_FILE = (
     Path.home() / ".claude" / "transcript-analyzer" / "health_alerts.jsonl"
 )
-_DEFAULT_CLAUDE_HOME = Path.home() / ".claude"
 
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_DATA_FILE)))
 ALERTS_FILE = Path(os.environ.get("HEALTH_ALERTS_JSONL", str(_DEFAULT_ALERTS_FILE)))
-CLAUDE_HOME = Path(os.environ.get("CLAUDE_HOME", str(_DEFAULT_CLAUDE_HOME)))
 
 
-_CWD_ENCODE_PATTERN = re.compile(r"[/\\:.]")
-
-
-def _encode_cwd(cwd: str) -> str:
-    """Claude Code 本体のトランスクリプトディレクトリ命名規則に揃えてエンコード。
-
-    `/`, `\\`, `:`, `.` を全て `-` に変換する。実機 `ls ~/.claude/projects/` で
-    確認: dot 入り cwd (例: `/Users/foo/.worktrees/...`) はディレクトリ名側で
-    `--worktrees-` のように両端ハイフン化されている。
-
-    例:
-      /Users/foo/myapp           → -Users-foo-myapp
-      /Users/foo/.worktrees/x    → -Users-foo--worktrees-x
-      /Users/foo/my.app/sub      → -Users-foo-my-app-sub
-      C:\\Users\\foo\\myapp      → C--Users-foo-myapp
-    """
-    return _CWD_ENCODE_PATTERN.sub("-", cwd)
-
-
-def _transcript_path(claude_home: Path, cwd: str, session_id: str) -> Path:
-    """トランスクリプトのパスを返す (Claude Code 本体のエンコード規則準拠)。"""
-    return claude_home / "projects" / _encode_cwd(cwd) / f"{session_id}.jsonl"
+def _read_jsonl(path: Path) -> list[dict]:
+    """JSONL の object 行を返す。壊れた行 (書き込み途中の末尾など) は飛ばす。"""
+    rows = []
+    # errors="replace": 書き込み途中の末尾は、文字の途中で切れることもある
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
 
 
 def _load_usage_events_for_session(usage_file: Path, session_id: str) -> list[dict]:
     """usage.jsonl から指定 session_id のイベントを読み込む。"""
     if not usage_file.exists():
         return []
-    events = []
-    for line in usage_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if ev.get("session_id") == session_id:
-            events.append(ev)
-    return events
+    return [ev for ev in _read_jsonl(usage_file) if ev.get("session_id") == session_id]
+
+
+def _content(row: dict):
+    message = row.get("message")
+    return message.get("content") if isinstance(message, dict) else row.get("content")
+
+
+def _blocks(row: dict) -> list[dict]:
+    content = _content(row)
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _failed_tool_use_ids(rows: list[dict]) -> set[str]:
+    return {
+        block.get("tool_use_id", "")
+        for row in rows
+        for block in _blocks(row)
+        if block.get("type") == "tool_result" and block.get("is_error")
+    }
+
+
+def _local_command_uuids(rows: list[dict]) -> set[str]:
+    """prompt に展開されず、Claude Code の中だけで処理されたコマンドの行。
+
+    直後の子の行が `<local-command-stdout>` になる。
+    """
+    return {
+        row["parentUuid"]
+        for row in rows
+        if row.get("parentUuid") and str(_content(row)).startswith("<local-command-stdout>")
+    }
+
+
+def _only_tool_uses(row: dict, tool_use_ids: set[str]) -> dict:
+    kept = [block for block in _blocks(row) if block.get("id") in tool_use_ids]
+    return {**row, "message": {"content": kept}}
+
+
+def _without_tool_uses(row: dict, tool_use_ids: set[str]) -> dict:
+    if not any(block.get("id") in tool_use_ids for block in _blocks(row)):
+        return row
+    kept = [block for block in _blocks(row) if block.get("id") not in tool_use_ids]
+    return {**row, "message": {**row["message"], "content": kept}}
+
+
+def _recording_started_at(usage_events: list[dict]) -> datetime | None:
+    """このセッションで hook が最初に記録した時刻。
+
+    assistant_usage は除く: timestamp が hook の実行時刻でなく、transcript からの写し。
+    """
+    recorded_at = [
+        _parse_iso(ev.get("timestamp", ""))
+        for ev in usage_events
+        if ev.get("event_type") != "assistant_usage"
+    ]
+    return min((t for t in recorded_at if t), default=None)
+
+
+def _is_before(row: dict, started_at: datetime | None) -> bool:
+    # 記録が 1 件も無いときは絞らない: hook が全く動いていない異常を見逃す
+    if started_at is None:
+        return False
+    timestamp = _parse_iso(row.get("timestamp", ""))
+    return timestamp is not None and timestamp < started_at
+
+
+def _expected_events(rows: list[dict], usage_events: list[dict]) -> list[dict]:
+    """transcript の行のうち、hook が記録したはずの event。次を除く。
+
+    - 記録開始より前の履歴: fork 元からの写し、プラグイン導入前、archive 済みの分
+    - 実行前に拒否された (入力の検証エラー / 権限の拒否)、または中断された tool:
+      PostToolUse も PostToolUseFailure も発火しない
+    - prompt に展開されないコマンド
+    """
+    # 記録済みの tool は、上の条件に当たっても除かない: usage 側だけが 1 件多くなり、
+    # 別の記録漏れを打ち消す。transcript は呼び出し時刻、usage は完了後の時刻なので、
+    # 記録開始をまたいで実行された tool は開始より前に見える
+    recorded_ids = {ev["tool_use_id"] for ev in usage_events if ev.get("tool_use_id")}
+    # PostToolUseFailure の記録だけが全滅しても検出できない: 発火しない拒否や中断と
+    # 見分けられない
+    unfired_ids = _failed_tool_use_ids(rows) - recorded_ids
+    local_uuids = _local_command_uuids(rows)
+    started_at = _recording_started_at(usage_events)
+    return [
+        event
+        for row in rows
+        if row.get("uuid") not in local_uuids
+        for event in _extract_events_from_row(
+            _only_tool_uses(row, recorded_ids)
+            if _is_before(row, started_at)
+            else _without_tool_uses(row, unfired_ids)
+        )
+    ]
 
 
 def _alert_fingerprint(session_id: str, missing_types: list[str]) -> str:
@@ -83,19 +154,10 @@ def _existing_fingerprints(alerts_file: Path) -> set[str]:
     """既存アラートのフィンガープリント集合を返す。"""
     if not alerts_file.exists():
         return set()
-    fps = set()
-    for line in alerts_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            alert = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        sid = alert.get("session_id", "")
-        mtypes = alert.get("missing_types", [])
-        fps.add(_alert_fingerprint(sid, mtypes))
-    return fps
+    return {
+        _alert_fingerprint(alert.get("session_id", ""), alert.get("missing_types", []))
+        for alert in _read_jsonl(alerts_file)
+    }
 
 
 def _project_from_cwd(cwd: str) -> str:
@@ -131,24 +193,25 @@ def _build_missing_samples(
 def handle_stop(
     session_id: str,
     cwd: str,
-    claude_home: Path | None = None,
+    transcript_path: Path,
     usage_file: Path | None = None,
     alerts_file: Path | None = None,
 ) -> None:
     """Stop hook の処理本体。トランスクリプトと usage.jsonl を照合してアラートを記録する。"""
-    if claude_home is None:
-        claude_home = CLAUDE_HOME
     if usage_file is None:
         usage_file = DATA_FILE
     if alerts_file is None:
         alerts_file = ALERTS_FILE
 
-    transcript_path = _transcript_path(claude_home, cwd, session_id)
-    if not transcript_path.exists():
+    # アラートにはしない: 記録漏れではなく、transcript を保存しない設定でも起きる
+    try:
+        rows = _read_jsonl(transcript_path)
+    except OSError as e:
+        print(f"WARN: verify_session: cannot read transcript: {e}", file=sys.stderr)
         return
 
-    transcript_events = _scan_transcript_file(transcript_path)
     usage_events = _load_usage_events_for_session(usage_file, session_id)
+    transcript_events = _expected_events(rows, usage_events)
 
     # timestamp を除いたイベント種別ごとの件数で照合
     transcript_counter = Counter(ev.get("event_type", "") for ev in transcript_events)
@@ -206,7 +269,13 @@ def main() -> None:
         print("WARN: verify_session: session_id missing in payload", file=sys.stderr)
         return
 
-    handle_stop(session_id=session_id, cwd=cwd)
+    # cwd からは組み立てない: セッション中に cwd が変わると、別のディレクトリを指す
+    transcript_path = payload.get("transcript_path", "")
+    if not transcript_path:
+        print("WARN: verify_session: transcript_path missing in payload", file=sys.stderr)
+        return
+
+    handle_stop(session_id=session_id, cwd=cwd, transcript_path=Path(transcript_path))
 
 
 if __name__ == "__main__":

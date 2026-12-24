@@ -45,7 +45,7 @@ hot path (hook → usage.jsonl) は transcript の format / 保持期間に依�
 
 ただし **verification (`hooks/verify_session.py` Stop hook)** と
 **recovery (`scripts/rescan_transcripts.py`)** は transcript に依存する。
-transcript 不在時は **silent skip** で degrade する (alert は記録される)。
+transcript 不在時は照合せず、stderr に警告する (アラートは記録しない)。
 
 ---
 
