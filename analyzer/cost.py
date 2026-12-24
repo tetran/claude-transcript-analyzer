@@ -66,12 +66,35 @@ Haiku 5.5 は prompt が 100,000 token を超える request で、output を含�
 ちょうど 100,000 は安い方。prompt の長さは input + cache read + cache write の合計で、
 request (= message) ごとに判定する。出典は上記 URL の「Long context pricing」(2026-12-24 確認)。
 
+## fast mode の単価 (Issue #151)
+
+`assistant_usage.speed` が `"fast"` の message に適用する。input / output は 2026-12-24 に次の 2 ページで確認した:
+  https://platform.claude.com/docs/en/about-claude/pricing (Fast mode pricing)
+  https://platform.claude.com/docs/en/build-with-claude/fast-mode (Pricing)
+公式表に cache の列は無い。「Prompt caching multipliers apply on top of fast mode prices」に従い、
+model ごとの cache 倍率を fast の input 単価に掛けた値を持つ。
+
+| Model             | input | output | cache_read     | 5m cache_creation (1.25x) | 1h cache_creation (2x) |
+|-------------------|-------|--------|----------------|---------------------------|------------------------|
+| Claude Fable 5.2  | $16   | $80    | $0.40 (0.025x) | $20                       | $32                    |
+| Claude Mythos 5.2 | $16   | $80    | $0.40 (0.025x) | $20                       | $32                    |
+| Claude Opus 5.6   | $8    | $40    | $0.40 (0.05x)  | $10                       | $16                    |
+| Claude Opus 5.5   | $8    | $40    | $0.40 (0.05x)  | $10                       | $16                    |
+| Claude Opus 5     | $10   | $50    | $1 (0.1x)      | $12.50                    | $20                    |
+
+表に無い model で `"fast"` が記録されていた場合は、割増額が分からないため standard の単価で計算する。
+
 ## 既知 limitation (cost-calculation-design.md §10 / 設計判断)
 
 - **TTL 内訳の無い event は 5m 単価**: cache write は 5m (1.25x base) と 1h (2x base) で
   単価が異なる。`assistant_usage.cache_creation_1h_tokens` があれば 1h 分を 1h 単価で
   計算するが、記録前の既存 event (key 欠損) と内訳の無い transcript 由来の event (null) は
   TTL を判別できないため全量を 5m 単価とする。1h を使っていた期間は過小計上になる (Issue #139)。
+- **`speed` の無い event は standard 単価**: 記録前の既存 event は fast mode だったかを
+  判別できない。fast mode を使っていた期間は過小計上になる (Issue #151)。
+- **Microsoft Foundry の fast mode は未対応**: `speed` ではなく `-fast` で終わる model ID
+  (`claude-opus-5-5-fast` など) で指定する。`speed` に `"fast"` が記録されなければ、
+  prefix match で元の model の standard 単価になる。
 - **`inference_geo` の 1.1x multiplier 未適用**: data-residency 機能 (US-only routing)
   使用時 +10% だが、global routing が default のため大半は影響なし。本 module は
   applied として扱わない (= silent under-estimate になる data-residency ユーザーは
@@ -154,6 +177,16 @@ LONG_PROMPT_PRICING: dict[str, ModelPricing] = {
     "claude-haiku-5-5": ModelPricing(input=0.50, output=2.50, cache_read=0.05, cache_creation=0.625, cache_creation_1h=1.00),
 }
 
+# speed="fast" の単価。input / output は公式値、cache は model ごとの倍率から算出 (2026-12-24)。
+# key は MODEL_PRICING と同じ。公式表に載っている model だけを持つ。
+FAST_MODE_PRICING: dict[str, ModelPricing] = {
+    "claude-fable-5-2":  ModelPricing(input=16.00, output=80.00, cache_read=0.40, cache_creation=20.00, cache_creation_1h=32.00),
+    "claude-mythos-5-2": ModelPricing(input=16.00, output=80.00, cache_read=0.40, cache_creation=20.00, cache_creation_1h=32.00),
+    "claude-opus-5-6":   ModelPricing(input=8.00,  output=40.00, cache_read=0.40, cache_creation=10.00, cache_creation_1h=16.00),
+    "claude-opus-5-5":   ModelPricing(input=8.00,  output=40.00, cache_read=0.40, cache_creation=10.00, cache_creation_1h=16.00),
+    "claude-opus-5":     ModelPricing(input=10.00, output=50.00, cache_read=1.00, cache_creation=12.50, cache_creation_1h=20.00),
+}
+
 
 def _resolve_pricing_key(model: str) -> str | None:
     """model ID → 価格表の key (suffix 正規化 + longest-prefix match)。未知 model は None。
@@ -184,11 +217,13 @@ def _resolve_pricing_key(model: str) -> str | None:
     return max(matches, key=len) if matches else None
 
 
-def _get_pricing(model: str, prompt_tokens: int = 0) -> ModelPricing:
-    """model と prompt の長さから単価を選ぶ。未知 model は Sonnet fallback。"""
+def _get_pricing(model: str, prompt_tokens: int = 0, speed: str | None = None) -> ModelPricing:
+    """model・prompt の長さ・speed から単価を選ぶ。未知 model は Sonnet fallback。"""
     key = _resolve_pricing_key(model)
     if key is None:
         return DEFAULT_PRICING
+    if speed == "fast" and key in FAST_MODE_PRICING:
+        return FAST_MODE_PRICING[key]
     if prompt_tokens > LONG_PROMPT_THRESHOLD_TOKENS and key in LONG_PROMPT_PRICING:
         return LONG_PROMPT_PRICING[key]
     return MODEL_PRICING[key]
@@ -201,6 +236,7 @@ def calculate_message_cost(
     cache_read_tokens: int,
     cache_creation_tokens: int,
     cache_creation_1h_tokens: int = 0,
+    speed: str | None = None,
 ) -> float:
     """1 assistant message の cost (USD) を 4 桁精度で返す純関数。
 
@@ -208,9 +244,10 @@ def calculate_message_cost(
     `cache_creation_tokens` は 5m + 1h の合計、`cache_creation_1h_tokens` はその内数。
     内訳が不明なら 1h を 0 とし、全量を 5m 単価で計算する。
     prompt の長さは input + cache read + cache write で、cache write は 1h 分を含む合計を 1 度だけ足す。
+    `speed` は `"fast"` のときだけ単価を変え、それ以外の値はすべて standard とする。
     丸め: USD 0.0001 = 1/100 セント精度 (cost-calculation-design.md §3 と同じ)。
     """
-    p = _get_pricing(model, input_tokens + cache_read_tokens + cache_creation_tokens)
+    p = _get_pricing(model, input_tokens + cache_read_tokens + cache_creation_tokens, speed)
     cost = (
         (input_tokens / 1_000_000) * p.input
         + (output_tokens / 1_000_000) * p.output
@@ -233,6 +270,7 @@ def calculate_event_cost(ev: dict) -> float:
         int(ev.get("cache_read_tokens") or 0),
         int(ev.get("cache_creation_tokens") or 0),
         int(ev.get("cache_creation_1h_tokens") or 0),
+        speed=ev.get("speed"),
     )
 
 

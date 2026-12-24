@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 import analyzer.cost  # noqa: E402
 from analyzer.cost import (  # noqa: E402
     DEFAULT_PRICING,
+    FAST_MODE_PRICING,
     MODEL_PRICING,
     TOP_N_SESSIONS,
     ModelPricing,
@@ -477,6 +478,77 @@ class TestHaiku55LongPromptPricing(unittest.TestCase):
         for path, cost in _cost_by_aggregator(event).items():
             with self.subTest(path=path):
                 self.assertEqual(cost, 0.05)
+
+
+class TestFastModePricing(unittest.TestCase):
+    """Issue #151: speed=fast の単価 (2026-12-24 公式確認)。cache の倍率は fast の input 単価に掛かる。"""
+
+    # (input, output, cache_read, 5m cache write, 1h cache write)
+    EXPECTED = {
+        "claude-fable-5-2":  (16.00, 80.00, 0.40, 20.00, 32.00),
+        "claude-mythos-5-2": (16.00, 80.00, 0.40, 20.00, 32.00),
+        "claude-opus-5-6":   (8.00,  40.00, 0.40, 10.00, 16.00),
+        "claude-opus-5-5":   (8.00,  40.00, 0.40, 10.00, 16.00),
+        "claude-opus-5":     (10.00, 50.00, 1.00, 12.50, 20.00),
+    }
+
+    ONE_MILLION_OF_EACH = (
+        (1_000_000, 0, 0, 0, 0),
+        (0, 1_000_000, 0, 0, 0),
+        (0, 0, 1_000_000, 0, 0),
+        (0, 0, 0, 1_000_000, 0),
+        (0, 0, 0, 1_000_000, 1_000_000),
+    )
+
+    def test_each_token_type_priced_at_fast_rate(self):
+        for model, rates in self.EXPECTED.items():
+            for tokens, rate in zip(self.ONE_MILLION_OF_EACH, rates):
+                with self.subTest(model=model, tokens=tokens):
+                    self.assertEqual(calculate_message_cost(model, *tokens, speed="fast"), rate)
+
+    def test_cache_multipliers_match_standard_rates(self):
+        # 転記ミスを「cache の倍率は standard と同じ」という規則で検出する
+        for model, fast in FAST_MODE_PRICING.items():
+            standard = MODEL_PRICING[model]
+            for field in ("cache_read", "cache_creation", "cache_creation_1h"):
+                with self.subTest(model=model, field=field):
+                    self.assertAlmostEqual(
+                        getattr(fast, field) / fast.input, getattr(standard, field) / standard.input)
+
+    def test_only_officially_listed_models_have_fast_rates(self):
+        self.assertEqual(set(FAST_MODE_PRICING), set(self.EXPECTED))
+
+    def test_suffixed_id_uses_fast_rates(self):
+        for model in ("claude-opus-5-6[1m]", "claude-opus-5-6-20261201"):
+            with self.subTest(model=model):
+                self.assertEqual(calculate_message_cost(model, 1_000_000, 0, 0, 0, speed="fast"), 8.0)
+
+    def test_unlisted_model_priced_as_standard(self):
+        for model in ("claude-opus-4-8", "claude-fable-5-1", "claude-sonnet-5-6",
+                      "claude-haiku-5-5", "claude-future-99-x"):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    calculate_message_cost(model, 1_000_000, 1_000_000, 0, 0, speed="fast"),
+                    calculate_message_cost(model, 1_000_000, 1_000_000, 0, 0))
+
+    def test_applied_in_every_aggregator(self):
+        event = _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-opus-5-6",
+                    0, 0, cc=1_000_000) | {"cache_creation_1h_tokens": 700_000, "speed": "fast"}
+        # 5m 300k × $10 + 1h 700k × $16
+        for path, cost in _cost_by_aggregator(event).items():
+            with self.subTest(path=path):
+                self.assertEqual(cost, 14.2)
+
+    def test_other_speed_values_priced_as_standard(self):
+        base = _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-opus-5-6", 1_000_000, 0)
+        events = [base] + [
+            base | {"speed": speed}
+            for speed in ("standard", None, "", "turbo", "FAST", 1, ["fast"], {"mode": "fast"})
+        ]
+        for event in events:
+            for path, cost in _cost_by_aggregator(event).items():
+                with self.subTest(speed=event.get("speed", "<missing>"), path=path):
+                    self.assertEqual(cost, 4.0)
 
 
 class TestUnknownModelFallback(unittest.TestCase):
