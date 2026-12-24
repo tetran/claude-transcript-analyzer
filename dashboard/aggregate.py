@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from analyzer.slash_command import resolve_slash_commands
 from analyzer.subagent import (
     _bucket_events,
     _build_invocations,
@@ -200,7 +201,7 @@ def load_events() -> list[dict]:
             events.append(json.loads(line))
         except json.JSONDecodeError:
             continue
-    return events
+    return resolve_slash_commands(events)
 
 
 def aggregate_skills(events: list[dict], top_n: int = TOP_N) -> list[dict]:

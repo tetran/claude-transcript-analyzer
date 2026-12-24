@@ -75,20 +75,17 @@ class TestSharedLockAcquire:
         assert data_file.exists()
 
 
-class TestAppendEventUnless:
-    """Issue #140: 確認と追記を 1 つの排他区間で行う append"""
+class TestAppendDerivedEvent:
+    """Issue #140: 既存の記録の確認と追記を 1 つの排他区間で行う append"""
 
-    def test_appends_when_predicate_is_false(self, tmp_path, fresh_append_module):
+    def test_appends_what_derive_returns(self, tmp_path, fresh_append_module):
         data_file = tmp_path / "usage.jsonl"
-        fresh_append_module.append_event_unless(data_file, {"event_type": "x"}, lambda: False)
-        assert _read_lines(data_file) == [{"event_type": "x"}]
+        fresh_append_module.append_derived_event(
+            data_file, {"event_type": "x"}, lambda event: {**event, "extra": 1}
+        )
+        assert _read_lines(data_file) == [{"event_type": "x", "extra": 1}]
 
-    def test_skips_when_predicate_is_true(self, tmp_path, fresh_append_module):
-        data_file = tmp_path / "usage.jsonl"
-        fresh_append_module.append_event_unless(data_file, {"event_type": "x"}, lambda: True)
-        assert _read_lines(data_file) == []
-
-    def test_predicate_runs_while_other_appenders_are_locked_out(self, tmp_path, fresh_append_module):
+    def test_derive_runs_while_other_appenders_are_locked_out(self, tmp_path, fresh_append_module):
         def is_locked_out() -> bool:
             fd = _lock.open_lock_file(tmp_path / "custom.lock")
             try:
@@ -99,13 +96,12 @@ class TestAppendEventUnless:
                 os.close(fd)
             return False
 
-        observed = []
-        fresh_append_module.append_event_unless(
+        fresh_append_module.append_derived_event(
             tmp_path / "usage.jsonl",
             {"event_type": "x"},
-            lambda: observed.append(is_locked_out()) or False,
+            lambda event: {**event, "locked_out": is_locked_out()},
         )
-        assert observed == [True]
+        assert _read_lines(tmp_path / "usage.jsonl") == [{"event_type": "x", "locked_out": True}]
 
 
 # ---------------------------------------------------------------------------

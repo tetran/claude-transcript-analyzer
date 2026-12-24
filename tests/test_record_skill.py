@@ -3,12 +3,15 @@ import json
 import os
 import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from analyzer.platform.lock import exclusive_lock  # noqa: E402
+from analyzer.slash_command import resolve_slash_commands  # noqa: E402
+from hooks import record_skill  # noqa: E402
 
 SCRIPT = Path(__file__).parent.parent / "hooks" / "record_skill.py"
 
@@ -26,6 +29,11 @@ def run_script(stdin_data: dict, usage_jsonl: str) -> subprocess.CompletedProces
 
 
 def read_events(path: str) -> list[dict]:
+    """件数に数える event だけを返す (hook の対応付け event は除く)。"""
+    return [ev for ev in read_all_events(path) if ev["event_type"] != "slash_command_pair"]
+
+
+def read_all_events(path: str) -> list[dict]:
     p = Path(path)
     if not p.exists():
         return []
@@ -708,26 +716,36 @@ class TestUserPromptExpansionDedup:
         run_script(self._expansion("insights"), usage_file)
         assert len(read_events(usage_file)) == 2
 
-    def test_simultaneous_hooks_record_only_once(self, tmp_path):
-        """両 hook を lock 待ちで揃えてから一斉に走らせても 1 件のみ"""
-        usage_file = str(tmp_path / "usage.jsonl")
-        env = {**os.environ, "USAGE_JSONL": usage_file}
-        env.pop("USAGE_JSONL_LOCK", None)
-        with exclusive_lock(Path(usage_file + ".lock")):
-            hooks = [
-                subprocess.Popen(
-                    [sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, text=True, env=env
-                )
-                for _ in range(2)
-            ]
-            for hook, payload in zip(
-                hooks, (self._submit("/insights"), self._expansion("insights"))
-            ):
-                hook.stdin.write(json.dumps(payload))
-                hook.stdin.close()
-            time.sleep(1)
-        assert [hook.wait(timeout=30) for hook in hooks] == [0, 0]
-        assert len(read_events(usage_file)) == 1
+    def test_simultaneous_hooks_record_only_once(self, tmp_path, monkeypatch):
+        """確認と追記の間に相手が割り込めるなら、両者が必ず確認後に出会って 2 件になる"""
+        usage_file = tmp_path / "usage.jsonl"
+        monkeypatch.setattr(record_skill, "DATA_FILE", usage_file)
+        monkeypatch.setenv("USAGE_JSONL_LOCK", str(tmp_path / "usage.lock"))
+        both_have_read = threading.Barrier(2)
+        read_recent = record_skill._read_recent_slash_events
+
+        def read_then_wait_for_other() -> list[dict]:
+            events = read_recent()
+            try:
+                both_have_read.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            return events
+
+        monkeypatch.setattr(record_skill, "_read_recent_slash_events", read_then_wait_for_other)
+        hooks = [
+            threading.Thread(target=handler, args=(payload,))
+            for handler, payload in (
+                (record_skill._handle_user_prompt_submit, self._submit("/insights")),
+                (record_skill._handle_user_prompt_expansion, self._expansion("insights")),
+            )
+        ]
+        for hook in hooks:
+            hook.start()
+        for hook in hooks:
+            hook.join(timeout=30)
+        assert both_have_read.broken
+        assert len(read_events(str(usage_file))) == 1
 
 
 class TestPromptIdPairing:
@@ -832,6 +850,63 @@ class TestPromptIdPairing:
         assert self._recorded_skills(
             tmp_path, self._submit("/a /b"), self._expansion("a"), self._expansion("b")
         ) == ["/a", "/b"]
+
+    def test_repeated_stacked_command_counts_each(self, tmp_path):
+        """1 件の submit が打ち消す expansion は 1 件だけ"""
+        assert self._recorded_skills(
+            tmp_path, self._submit("/a /a"), self._expansion("a"), self._expansion("a")
+        ) == ["/a", "/a"]
+
+    def test_stacked_same_short_name_keeps_both_commands(self, tmp_path):
+        assert self._recorded_skills(
+            tmp_path, self._submit("/a /p:a"), self._expansion("a"), self._expansion("p:a")
+        ) == ["/a", "/p:a"]
+
+    def test_expansion_only_invocation_after_a_pair_is_recorded(self, tmp_path):
+        """prompt_id が無くても、対応付け済みの記録は次の起動を打ち消さない"""
+        assert self._recorded_skills(
+            tmp_path,
+            self._submit("/a", None),
+            self._expansion("a", None),
+            self._expansion("a", None),
+        ) == ["/a", "/a"]
+
+
+class TestResolvedName:
+    """Issue #140: `/a` の起動は、解決後の `/p:a` として集計される"""
+
+    def _payloads(self, prompt_id: str | None) -> tuple[dict, dict]:
+        common = {"session_id": "s1", "cwd": "/w/proj"}
+        if prompt_id:
+            common["prompt_id"] = prompt_id
+        return (
+            {**common, "hook_event_name": "UserPromptSubmit", "prompt": "/a"},
+            {
+                **common,
+                "hook_event_name": "UserPromptExpansion",
+                "expansion_type": "slash_command",
+                "command_name": "p:a",
+            },
+        )
+
+    @pytest.mark.parametrize("prompt_id", ["p1", None])
+    @pytest.mark.parametrize("expansion_first", [False, True])
+    def test_short_input_resolves_to_full_name(self, tmp_path, prompt_id, expansion_first):
+        usage_file = str(tmp_path / "usage.jsonl")
+        payloads = self._payloads(prompt_id)
+        for payload in reversed(payloads) if expansion_first else payloads:
+            run_script(payload, usage_file)
+        resolved = resolve_slash_commands(read_all_events(usage_file))
+        assert [(e["event_type"], e["skill"]) for e in resolved] == [("user_slash_command", "/p:a")]
+
+    def test_pair_shares_timestamp_with_the_record(self, tmp_path):
+        """archive は timestamp の月で移送するため、同じ値なら必ず一緒に動く"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        for payload in self._payloads("p1"):
+            run_script(payload, usage_file)
+        recorded, pair = read_all_events(usage_file)
+        assert pair["event_type"] == "slash_command_pair"
+        assert pair["timestamp"] == recorded["timestamp"]
 
 
 class TestEdgeCases:

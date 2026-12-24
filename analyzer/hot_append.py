@@ -24,7 +24,8 @@ usage.jsonl への lock 付き append (Issue #30 Phase A1 + codex 5th review P1
 
 設計上の不変条件:
 - 非競合 hot path の overhead は ~µs オーダー (lock acquire + write + release)
-- 競合時の wait は archive_usage.py の EX hold duration で bounded
+- 競合時の wait は EX の hold duration で bounded。EX を取るのは archive_usage.py と
+  `append_derived_event` (slash コマンドの hook)。後者はファイル末尾の読み取りと 1 行の追記のみ
 - record_*.py 全てがこのモジュール経由で append することで lock の取りこぼしを防ぐ
 """
 import json
@@ -106,7 +107,7 @@ def _append_under_lock(
     event: dict,
     lock_path: Optional[Path],
     acquire: Callable[..., None],
-    should_skip: Callable[[], bool],
+    derive: Callable[[dict], dict],
 ) -> None:
     data_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -123,8 +124,7 @@ def _append_under_lock(
             return
 
         try:
-            if not should_skip():
-                _write_event_line(data_file, event)
+            _write_event_line(data_file, derive(event))
         finally:
             _lock.release(fd)
     finally:
@@ -146,19 +146,19 @@ def append_event(
     lock acquire が `OSError` で失敗した場合 (signal 起因等の異常系) のみ
     health_alerts.jsonl に drop alert を 1 行記録して silent return する。
     """
-    _append_under_lock(data_file, event, lock_path, _lock.acquire_shared, lambda: False)
+    _append_under_lock(data_file, event, lock_path, _lock.acquire_shared, lambda ev: ev)
 
 
-def append_event_unless(
+def append_derived_event(
     data_file: Path,
     event: dict,
-    is_duplicate: Callable[[], bool],
+    derive: Callable[[dict], dict],
     *,
     lock_path: Optional[Path] = None,
 ) -> None:
-    """`is_duplicate()` が偽のときだけ event を追記する。確認と追記は不可分。
+    """`derive(event)` の結果を追記する。`derive` が読む既存の記録と追記は不可分。
 
-    SH では別プロセスの hook 同士が同時に「重複なし」と判定しうるため EX を取る。
+    SH では別プロセスの hook 同士が、互いの記録が無い状態を同時に読みうるため EX を取る。
     lock acquire 失敗時の扱いは `append_event` と同じ。
     """
-    _append_under_lock(data_file, event, lock_path, _lock.acquire_exclusive, is_duplicate)
+    _append_under_lock(data_file, event, lock_path, _lock.acquire_exclusive, derive)

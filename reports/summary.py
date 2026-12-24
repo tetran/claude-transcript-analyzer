@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from analyzer.slash_command import resolve_slash_commands
 from analyzer.subagent import aggregate_subagent_metrics
 from analyzer.archive.loader import archive_read_lock, iter_archive_events_unlocked
 
@@ -45,12 +46,12 @@ def load_events(include_archive: bool = False) -> list[dict]:
     double count する race window があった。
     """
     if not include_archive:
-        return _read_hot_events()
+        return resolve_slash_commands(_read_hot_events())
 
     with archive_read_lock():
         events = _read_hot_events()
         events.extend(iter_archive_events_unlocked())
-    return events
+    return resolve_slash_commands(events)
 
 
 def aggregate_skills(events: list[dict]) -> Counter:
