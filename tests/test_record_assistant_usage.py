@@ -313,6 +313,23 @@ class TestCacheCreation1hCaptured(_BaseFixture):
         ev = self._record_one(cache_creation="unexpected")
         self.assertIsNone(ev["cache_creation_1h_tokens"])
 
+    def test_non_numeric_1h_tokens_do_not_stop_other_messages(self):
+        for broken in ("abc", "700", [700], {"tokens": 700}, True, float("nan"), float("inf")):
+            with self.subTest(broken=broken):
+                self.usage_file.unlink(missing_ok=True)
+                _write_jsonl(self.transcript, [
+                    _assistant_record("m_broken", "2026-05-01T10:00:00.000Z",
+                                      cache_creation={"ephemeral_1h_input_tokens": broken}),
+                    _assistant_record("m_ok", "2026-05-01T10:00:01.000Z",
+                                      cache_creation={"ephemeral_1h_input_tokens": 700}),
+                ])
+                self.run_hook(self.make_payload())
+                self.assertEqual(
+                    {e["message_id"]: e["cache_creation_1h_tokens"]
+                     for e in self.assistant_usage_events()},
+                    {"m_broken": None, "m_ok": 700},
+                )
+
 
 class TestServiceTierCaptured(_BaseFixture):
     def test_service_tier_passthrough(self):

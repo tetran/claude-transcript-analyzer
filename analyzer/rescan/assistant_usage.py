@@ -64,12 +64,16 @@ def _parse_iso(ts: str) -> datetime | None:
 def _cache_creation_1h_tokens(usage: dict) -> int | None:
     """`cache_creation` 内訳から 1h TTL 分の cache write token を取り出す。
 
-    内訳が無い transcript は None (= 未観測) とし、観測された 0 と区別する。
+    内訳が無い / 値が整数でない transcript は None (= 未観測) とし、観測された 0 と区別する。
     """
     breakdown = usage.get("cache_creation")
     if not isinstance(breakdown, dict):
         return None
-    return int(breakdown.get("ephemeral_1h_input_tokens") or 0)
+    tokens = breakdown.get("ephemeral_1h_input_tokens")
+    if tokens is None:
+        return 0
+    # bool は int の subclass なので type で比較する
+    return tokens if type(tokens) is int else None
 
 
 def _extract_assistant_usage(
