@@ -83,7 +83,7 @@ summary.py
 | `hooks/record_skill.py` | Skill ツール実行 / スラッシュコマンド入力を `usage.jsonl` に記録 |
 | `hooks/record_subagent.py` | Task / Agent ツール実行と SubagentStart/Stop を記録 |
 | `hooks/record_session.py` | セッション開始/終了, PreCompact, 通知などを記録 |
-| `hooks/record_assistant_usage.py` | Stop hook で transcript から `(model, 4 種 token, message_id)` を抽出して `assistant_usage` イベントを記録 (詳しい流れは `cost-calculation.md`) |
+| `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で transcript から `(model, 4 種 token, message_id)` を抽出して `assistant_usage` イベントを記録 (詳しい流れは `cost-calculation.md`) |
 | `hooks/verify_session.py` | Stop hook で transcript と usage.jsonl を突き合わせて整合性チェック |
 | `hooks/launch_dashboard.py` | ダッシュボードを fork-and-detach でべき等に起動 |
 | `analyzer/` | import 対象の共有ロジック (集計 / archive / rescan / OS seam)。各 `hooks/` `reports/` `scripts/` の leaf はここを import する薄い起動口 |

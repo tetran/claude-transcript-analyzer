@@ -209,10 +209,22 @@ Hook スクリプトは標準入力で JSON を受け取る。共通フィール
 |-----------|----|------|
 | `tool_name` | string | `Skill` / `Task` / `Agent` 等 |
 | `tool_input` | object | ツールに渡された入力（`{"skill": "...", "args": "..."}` など） |
-| `tool_response` | object | ツールの戻り値。`{"success": bool, ...}` を含む |
+| `tool_response` | object | ツールの戻り値。`{"success": bool, ...}` を含む。Agent の形は下記 |
 | `tool_use_id` | string | `toolu_...` 形式の ID。同一呼び出しを横串で結ぶ |
 | `duration_ms` | number | ツール実行時間（ミリ秒） |
 | `permission_mode` | string | `acceptEdits` / `bypassPermissions` / `default` / `plan` 等 |
+
+**Agent tool の `tool_response`** (公式仕様と v2.1.358 の実 payload で確認)：
+
+| フィールド | 説明 |
+|-----------|------|
+| `status` | 同期実行は `completed`、非同期起動は `async_launched` |
+| `agentId` | 起動された subagent の ID。SubagentStart / SubagentStop の `agent_id` と同じ値 |
+| `totalDurationMs` | 実行時間。`completed` のときだけある |
+
+非同期起動の PostToolUse は起動直後に届くので、`duration_ms` は起動処理の時間 (数 ms) になる。
+入れ子の起動では、payload 直下の `agent_id` は起動した側 (親) の ID になる。
+transcript では同じ内容が `toolUseResult` に入る。
 
 ### `PostToolUseFailure` 固有フィールド
 
@@ -259,9 +271,11 @@ Hook スクリプトは標準入力で JSON を受け取る。共通フィール
 | フィールド | 型 | 説明 |
 |-----------|----|------|
 | `agent_type` | string | サブエージェント種別 |
-| `agent_id` | string | サブエージェント ID（Stop 時に有用） |
-| `duration_ms` | number | 実行時間（Stop 時） |
-| `success` | bool | 成否（Stop 時） |
+| `agent_id` | string | サブエージェント ID。再開 (resume) されると同じ ID で再び発火する |
+| `agent_transcript_path` | string | per-subagent transcript のパス（Stop 時のみ） |
+
+`duration_ms` / `success` は含まれない。組み込みの `web-fetch` は、managed settings 以外の hook には
+両イベントとも発火しない（PostToolUse(Agent) は届く）。
 
 > **設計メモ — 観測点の役割分担**
 > `PostToolUse(Task\|Agent)` を **正規観測点** として `event_type: subagent_start` で記録する（count 集計の主ソース）。

@@ -396,6 +396,9 @@ trade-off:
 ```
 
 - `p50_duration_ms` / `p90_duration_ms` / `p99_duration_ms`: **ミリ秒**。
+  実行時間を表す。実行中の subagent や stop が届かなかった非同期起動は、所要時間なしとして扱う
+  (0 や起動処理の時間を代わりに使わない)。測り方は
+  `docs/reference/subagent-invocation-pairing.md` を参照。
   duration が観測できなかった invocation は計算対象外なので `sample_count <= count` の
   関係が常に成り立つ
 - `sample_count`: percentile 計算に入った sample 数 (= duration が None でない invocation 数)
@@ -495,10 +498,10 @@ for each notification N (permission|permission_prompt) in session S:
     start_ts = end_ts - (ev.duration_ms / 1000) if ev.duration_ms else end_ts
     if start_ts <= N.ts <= end_ts:                 covers, start_ts
     elif end_ts <= N.ts <= end_ts + 30s:           after, end_ts
-  for ev in usage_invocation_events(S):
-    start_ts, end_ts = analyzer.subagent.subagent_invocation_interval(ev)
-    # subagent_start (= 終了時刻 ts): [end - duration, end]
-    # subagent_lifecycle_start (lifecycle-only): [start, start + duration]
+  for start_ts, end_ts, ev in analyzer.subagent.usage_invocation_intervals(events of S):
+    # 非同期起動 / lifecycle-only: [開始, 開始 + duration]
+    # 同期実行の subagent_start (= 終了時刻 ts): [end - duration, end]
+    # 所要時間なし (実行中など): 点区間
     if start_ts <= N.ts <= end_ts:                 covers, start_ts
     elif end_ts <= N.ts <= end_ts + 30s:           after, end_ts
   if any covers: pick most recent start_ts
