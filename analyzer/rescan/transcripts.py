@@ -16,7 +16,7 @@ from pathlib import Path
 
 from analyzer.archive.loader import iter_archive_events_unlocked
 from analyzer.builtin_commands import BUILTIN_COMMANDS
-from analyzer.hot_append import exclusive_access, write_event_lines
+from analyzer.hot_append import append_or_restore, exclusive_access, write_event_lines
 from analyzer.rescan.assistant_usage import (
     extract_assistant_usage,
     agent_id_from_filename,
@@ -65,7 +65,7 @@ def write_events_with_dedup(events: list[dict], output_path: Path) -> int:
         else:
             added = list(parse_events(later.lines, RECORDED_EVENT_TYPES))
             unrecorded = select_unrecorded(candidates, added)
-        write_event_lines(output_path, unrecorded)
+        append_or_restore(output_path, unrecorded)
     return len(unrecorded)
 
 
