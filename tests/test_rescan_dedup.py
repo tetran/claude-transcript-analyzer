@@ -567,7 +567,7 @@ class TestUnreadableArchive:
         lambda content: content[:len(content) // 2],
         lambda content: content[:20] + bytes(20) + content[40:],
     ], ids=["header", "truncated", "body"])
-    @pytest.mark.parametrize("args", [[], ["--overwrite"]])
+    @pytest.mark.parametrize("args", [[], ["--overwrite"], ["--dry-run"]])
     def test_nothing_is_written(self, projects, usage_file, damage, args):
         _write_transcript(projects, _SESSION)
         archive = _write_archive(usage_file, scan_all(projects))
@@ -578,3 +578,16 @@ class TestUnreadableArchive:
         assert str(archive) in result.stderr
         assert "Traceback" not in result.stderr
         assert usage_file.read_bytes() == _EXISTING
+
+
+class TestDryRun:
+    @pytest.mark.parametrize("args", [[], ["--overwrite"]])
+    def test_shows_how_many_events_would_be_written(self, projects, usage_file, args):
+        _write_transcript(projects, _SESSION)
+        _live_submit("/a", "p1")
+        before = usage_file.read_bytes()
+        dry = _run_cli(projects, "--dry-run", *args)
+        assert usage_file.read_bytes() == before
+        written = _run_cli(projects, *args).stdout.split()[1]
+        assert written == ("8" if args else "7")
+        assert f"Would write {written} of" in dry.stdout

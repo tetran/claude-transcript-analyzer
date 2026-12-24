@@ -73,6 +73,11 @@ def _recorded_events(data_file: Path) -> tuple[list[dict], Position]:
     return hot + _archived_events(data_file), position
 
 
+def select_for_append(events: list[dict], output_path: Path) -> list[dict]:
+    """いま追記するとしたら書かれる event を返す。"""
+    return select_unrecorded(events, _recorded_events(output_path)[0])
+
+
 def write_events_with_dedup(events: list[dict], output_path: Path) -> int:
     """まだ記録の無い event だけを追記し、その件数を返す。
 
@@ -89,7 +94,7 @@ def write_events_with_dedup(events: list[dict], output_path: Path) -> int:
         if later.is_replaced:
             # archive に移った分は usage.jsonl に無いので、全部を読み直す。archive job と
             # ちょうど重なったときだけ起きる
-            unrecorded = select_unrecorded(events, _recorded_events(output_path)[0])
+            unrecorded = select_for_append(events, output_path)
         else:
             added = list(parse_events(later.lines, RECORDED_EVENT_TYPES))
             unrecorded = select_unrecorded(candidates, added)

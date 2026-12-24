@@ -18,6 +18,7 @@ from analyzer.rescan.transcripts import (  # noqa: E402
     UnreadableFiles,
     overwrite_events,
     scan_all,
+    select_for_append,
     select_for_overwrite,
     write_events_with_dedup,
 )
@@ -47,7 +48,7 @@ def main() -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Count events without writing to file",
+        help="Show how many events would be written, without writing",
     )
     parser.add_argument(
         "--transcripts-dir",
@@ -66,9 +67,11 @@ def main() -> None:
 
     try:
         if args.dry_run:
-            if args.overwrite:
-                select_for_overwrite(events, DATA_FILE, unreadable.paths)
-            print(f"Found {len(events)} events (dry-run, not writing)")
+            selected = (
+                select_for_overwrite(events, DATA_FILE, unreadable.paths) if args.overwrite
+                else select_for_append(events, DATA_FILE)
+            )
+            print(f"Would write {len(selected)} of {len(events)} events (dry-run, not writing)")
             return
         written = (
             overwrite_events(events, DATA_FILE, unreadable.paths) if args.overwrite
