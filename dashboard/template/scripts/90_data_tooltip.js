@@ -76,7 +76,7 @@
       if (fail != null && parseInt(fail, 10) > 0) {
         const rate = failRate != null ? Math.round(parseFloat(failRate) * 100) : 0;
         body += '<span class="sep">·</span>' +
-                '<span class="lbl">fail</span>' +
+                '<span class="lbl">' + (subKind === 'subagent' ? 'launch fail' : 'fail') + '</span>' +
                 '<span class="val">' + fmtN(fail) + ' (' + rate + '%)</span>';
       }
       if (avg != null) {

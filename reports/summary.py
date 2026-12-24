@@ -157,7 +157,7 @@ def print_report(events: list[dict], *, include_cost: bool = False) -> None:
             fail = s["failure_count"]
             rate_str = f"{s['failure_rate'] * 100:.0f}%" if fail else "-"
             avg = _format_duration(s["avg_duration_ms"])
-            print(f"  {s['count']:4d}  fail={fail:3d} ({rate_str})  avg={avg:>7s}  {subagent_type}")
+            print(f"  {s['count']:4d}  launch_fail={fail:3d} ({rate_str})  avg={avg:>7s}  {subagent_type}")
     else:
         print("  (no data)")
 

@@ -89,6 +89,10 @@ def test_no_residual_english_labels():
 
         # 動的構築の TERNARY EXPR
         "' invocations' : ' uses'",
+
+        # 測れるのは主に起動の失敗 (Issue #132)
+        "Subagent 失敗率",
+        '<span class="pop-ttl">失敗率 (週次)</span>',
     ]
     for s in forbidden:
         assert s not in template, f"{s!r} がテンプレに残存している"
@@ -160,6 +164,13 @@ def test_required_new_labels_present():
 
         # 動的構築の TERNARY EXPR 新形
         "' 呼び出し' : ' 件'",
+
+        # Subagent 起動失敗率 (Issue #132)。Skill は FAIL / fail のまま
+        "</span>Subagent 起動失敗率 (週次)</span>",
+        '<span class="pop-ttl">起動失敗率 (週次)</span>',
+        'aria-label="Subagent 起動失敗率 週次トレンド',
+        "kind === 'subagent' ? 'LAUNCH FAIL ' : 'FAIL '",
+        "subKind === 'subagent' ? 'launch fail' : 'fail'",
     ]
     for s in required:
         assert s in template, f"{s!r} がテンプレに見当たらない"

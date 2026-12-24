@@ -173,7 +173,7 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 | `UserPromptSubmit` | ユーザー slash コマンド（通常は先に発火） | `hooks/record_skill.py` |
 | `UserPromptExpansion` | ユーザー slash コマンド（submit で拾えない起動も観測） | `hooks/record_skill.py` |
 | `PostToolUse(Task\|Agent)` | Subagent 起動成功 | `hooks/record_subagent.py` |
-| `PostToolUseFailure(Task\|Agent)` | Subagent 起動失敗 | `hooks/record_subagent.py` |
+| `PostToolUseFailure(Task\|Agent)` | Subagent の失敗（主に起動時） | `hooks/record_subagent.py` |
 | `SubagentStart` | Subagent ライフサイクル開始 | `hooks/record_subagent.py` |
 | `SubagentStop` | Subagent ライフサイクル終了 | `hooks/record_subagent.py` |
 | `SessionStart` / `SessionEnd` | セッション境界 | `hooks/record_session.py` |

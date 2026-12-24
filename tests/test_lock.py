@@ -251,6 +251,18 @@ class TestContextManagers:
 # ---------------------------------------------------------------------------
 
 
+def _import_without_locking(monkeypatch):
+    """fcntl も msvcrt も無い状態で import し直す。元の module には monkeypatch が戻す。"""
+    importlib.import_module("analyzer.platform.lock")  # 未 import だと monkeypatch に戻す先が無い
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    monkeypatch.delitem(sys.modules, "analyzer.platform.lock")
+    # sys.modules だけでは足りない: `from analyzer.platform import lock` は
+    # 親 package の属性を先に見るので、戻さないと lock なしの module を拾い続ける
+    monkeypatch.delattr(sys.modules["analyzer.platform"], "lock")
+    return importlib.import_module("analyzer.platform.lock")
+
+
 class TestNoLockingAvailable:
     def test_no_op_when_neither_module_available(self, tmp_path, monkeypatch):
         """fcntl / msvcrt 両方 ImportError → 例外を上げず no-op で進む (degrade)。
@@ -258,34 +270,35 @@ class TestNoLockingAvailable:
         通常の Python 配布では片方は必ず存在するが、in-house Python build や
         embedded 環境への保険として degrade path を維持する。
         """
-        monkeypatch.setitem(sys.modules, "fcntl", None)
-        monkeypatch.setitem(sys.modules, "msvcrt", None)
+        _lock = _import_without_locking(monkeypatch)
+        assert _lock._HAS_FCNTL is False
+        assert _lock._HAS_MSVCRT is False
 
-        sys.modules.pop("analyzer.platform.lock", None)
-        import analyzer.platform.lock as _lock  # noqa: E402
-        importlib.reload(_lock)
-
+        fd = _lock.open_lock_file(tmp_path / "test.lock")
         try:
-            assert _lock._HAS_FCNTL is False
-            assert _lock._HAS_MSVCRT is False
-
-            fd = _lock.open_lock_file(tmp_path / "test.lock")
-            try:
-                # acquire/release が例外を上げない
-                _lock.acquire_exclusive(fd, blocking=True)
-                _lock.acquire_exclusive(fd, blocking=False)
-                _lock.acquire_shared(fd, blocking=True)
-                _lock.acquire_shared(fd, blocking=False)
-                _lock.release(fd)
-            finally:
-                os.close(fd)
-
-            # context manager も degrade で動く
-            with _lock.exclusive_lock(tmp_path / "test2.lock"):
-                pass
-            with _lock.shared_lock(tmp_path / "test3.lock"):
-                pass
+            # acquire/release が例外を上げない
+            _lock.acquire_exclusive(fd, blocking=True)
+            _lock.acquire_exclusive(fd, blocking=False)
+            _lock.acquire_shared(fd, blocking=True)
+            _lock.acquire_shared(fd, blocking=False)
+            _lock.release(fd)
         finally:
-            sys.modules.pop("analyzer.platform.lock", None)
-            monkeypatch.delitem(sys.modules, "fcntl", raising=False)
-            monkeypatch.delitem(sys.modules, "msvcrt", raising=False)
+            os.close(fd)
+
+        # context manager も degrade で動く
+        with _lock.exclusive_lock(tmp_path / "test2.lock"):
+            pass
+        with _lock.shared_lock(tmp_path / "test3.lock"):
+            pass
+
+    def test_original_module_is_back_after_degrade(self):
+        def reachable():
+            """`sys.modules` と親 package の属性のそれぞれから届く module。"""
+            module = importlib.import_module("analyzer.platform.lock")
+            return module, sys.modules["analyzer.platform"].lock
+
+        before = reachable()
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            degraded = _import_without_locking(monkeypatch)
+            assert reachable() == (degraded, degraded)
+        assert reachable() == before

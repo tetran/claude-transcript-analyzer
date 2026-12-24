@@ -432,3 +432,17 @@ class TestPrintReportIncludeCost:
         stdout, _ = self._run([], tmp_path=tmp_path)
         assert "Total estimated cost: $" in stdout
         assert "Top 10 sessions by estimated cost" in stdout
+
+
+class TestFailureLabels:
+    def test_only_subagents_are_labelled_as_launch_failures(self, tmp_path, capsys):
+        """Subagent で測れるのは主に起動の失敗なので、Skill の失敗と名前を分ける (Issue #132)"""
+        common = {"project": "p", "session_id": "s", "timestamp": "2026-01-01T00:00:00+00:00", "success": False}
+        mod = load_summary_module(tmp_path / "usage.jsonl")
+        mod.print_report([
+            {"event_type": "skill_tool", "skill": "simplify", **common},
+            {"event_type": "subagent_start", "subagent_type": "Explore", **common},
+        ])
+        out = capsys.readouterr().out
+        assert "     1  fail=  1 (100%)  simplify" in out
+        assert "     1  launch_fail=  1 (100%)  avg=      -  Explore" in out

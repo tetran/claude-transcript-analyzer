@@ -82,7 +82,7 @@ __INCLUDE_STYLES__
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-rank-sub" data-help-id="hp-rank-sub">?</button>
               <span class="help-pop" id="hp-rank-sub" role="tooltip" data-place="right">
                 <span class="pop-ttl">Subagent 利用ランキング</span>
-                <span class="pop-body">PostToolUse(Task|Agent) を呼び出し単位で集計。同じ agent ID の SubagentStart とは <code>1 invocation = 1 件</code> に dedup。再開された subagent は、実行のたびに 1 件と数える。avg は実行時間の平均で、開始から SubagentStop までを測る（同期実行は PostToolUse が返す実行時間）。実行中や SubagentStop が届かなかった呼び出しは平均に含めない。agent ID の記録が無い過去の呼び出しは、1 秒以内に届いた SubagentStart と 1 件にまとめ、所要時間は当時の記録値のまま。</span>
+                <span class="pop-body">PostToolUse(Task|Agent) を呼び出し単位で集計。同じ agent ID の SubagentStart とは <code>1 invocation = 1 件</code> に dedup。再開された subagent は、実行のたびに 1 件と数える。avg は実行時間の平均で、開始から SubagentStop までを測る（同期実行は PostToolUse が返す実行時間）。実行中や SubagentStop が届かなかった呼び出しは平均に含めない。agent ID の記録が無い過去の呼び出しは、1 秒以内に届いた SubagentStart と 1 件にまとめ、所要時間は当時の記録値のまま。LAUNCH FAIL は PostToolUseFailure(Task|Agent) が届いた件数と、失敗した分も含む全呼び出しに占める割合。起動後の失敗は、同期実行で文章を出力する前に API エラーで終わったものを含み、バックグラウンド実行の途中などの失敗は含まない。</span>
               </span>
             </span>
           </div>
@@ -305,12 +305,12 @@ __INCLUDE_STYLES__
       <div class="panel" id="quality-trend-panel">
         <div class="panel-head c-mint">
           <div class="ttl-wrap">
-            <span class="ttl"><span class="dot"></span>Subagent 失敗率 (週次)</span>
+            <span class="ttl"><span class="dot"></span>Subagent 起動失敗率 (週次)</span>
             <span class="help-host">
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-trend" data-help-id="hp-trend">?</button>
               <span class="help-pop" id="hp-trend" role="tooltip" data-place="right">
-                <span class="pop-ttl">失敗率 (週次)</span>
-                <span class="pop-body">subagent 呼び出しの <strong>週ごとの失敗率</strong> を折れ線で表示。週は <strong>月曜 00:00 UTC 起算</strong>。既定で件数上位 5 種に絞って描画 (画面の混雑回避)。observed 0 の週はライン上に点が打たれない。</span>
+                <span class="pop-ttl">起動失敗率 (週次)</span>
+                <span class="pop-body">subagent の <strong>起動に失敗した割合</strong> を週ごとに折れ線で表示。PostToolUseFailure(Task|Agent) が届いた件数（主に同時実行数の上限、存在しない agent type など）を、失敗した分を含む全呼び出しで割る。再開した実行も 1 件と数える。起動後の失敗は、同期実行で文章を出力する前に API エラーで終わったものを含み、バックグラウンド実行の途中などの失敗は含まない。週は <strong>月曜 00:00 UTC 起算</strong>。既定で件数上位 5 種に絞って描画 (画面の混雑回避)。observed 0 の週はライン上に点が打たれない。</span>
               </span>
             </span>
           </div>

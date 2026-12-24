@@ -79,8 +79,8 @@ def _enrich_with_failure_meta(event: dict, data: dict) -> None:
     if "is_interrupt" in data:
         event["is_interrupt"] = data["is_interrupt"]
     if "duration_ms" in data:
-        # duration_ms にはしない: 観測された失敗はすべて起動の拒否 (type 不明 / 同時実行数の
-        # 上限等) で、payload からは実行途中の失敗と区別できない
+        # duration_ms にはしない: 失敗の多くは起動の拒否 (type 不明 / 同時実行数の上限等) で、
+        # 同期実行の途中で API エラーになった失敗も届くが、payload に段階を示す field は無い
         event["launch_duration_ms"] = data["duration_ms"]
     if "permission_mode" in data:
         event["permission_mode"] = data["permission_mode"]

@@ -37,7 +37,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - b77e3abf0fe9: Issue #139 hp-tokens の cache 単価説明
 # - 9e829ae3f5bd: Issue #149 モデルの family 判定 (Mythos / <synthetic>) と説明
 # - 788a4faa8a56: Issue #151 hp-cost の単価が変わる条件
-EXPECTED_TEMPLATE_SHA256 = "788a4faa8a562dda41881647f338d15357d4becb8133c62069a9bf6c076139ee"
+# - 4520a012dc36: Issue #132 Subagent 起動失敗率への改名
+EXPECTED_TEMPLATE_SHA256 = "4520a012dc36a281c9e12406026b8b8ac5052b30952d8f7833dc6df8517b86a8"
 
 
 def _load_dashboard_module(tmp_path: Path):

@@ -324,6 +324,33 @@ class TestBlockingThroughLongHold:
 # ---------------------------------------------------------------------------
 
 
+_LOCKING_MODULES = ("analyzer.platform.lock", "analyzer.hot_append")
+
+
+def _reachable_modules() -> list[tuple]:
+    """`sys.modules` と親 package の属性のそれぞれから届く module。"""
+    parents = [name.rpartition(".") for name in _LOCKING_MODULES]
+    return [
+        tuple(importlib.import_module(name) for name in _LOCKING_MODULES),
+        tuple(getattr(sys.modules[parent], attribute) for parent, _, attribute in parents),
+    ]
+
+
+def _import_without_locking(monkeypatch) -> tuple:
+    """fcntl も msvcrt も無い状態で import し直す。元の module には monkeypatch が戻す。"""
+    for name in _LOCKING_MODULES:
+        importlib.import_module(name)  # 未 import だと monkeypatch に戻す先が無い
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    for name in _LOCKING_MODULES:
+        parent, _, attribute = name.rpartition(".")
+        monkeypatch.delitem(sys.modules, name)
+        # sys.modules だけでは足りない: `from analyzer.platform import lock` は
+        # 親 package の属性を先に見るので、戻さないと lock なしの module を拾い続ける
+        monkeypatch.delattr(sys.modules[parent], attribute)
+    return tuple(importlib.import_module(name) for name in _LOCKING_MODULES)
+
+
 class TestNoLockingDegrade:
     """Issue #44: fcntl も msvcrt も両方 import 不能な特殊環境での degrade 経路。
 
@@ -334,35 +361,24 @@ class TestNoLockingDegrade:
     """
 
     def test_lockless_degrade_when_neither_module_available(self, tmp_path, monkeypatch):
-        # fcntl と msvcrt の両方を ImportError にする
-        monkeypatch.setitem(sys.modules, "fcntl", None)
-        monkeypatch.setitem(sys.modules, "msvcrt", None)
+        fresh_lock, fresh_append = _import_without_locking(monkeypatch)
+        assert fresh_lock._HAS_FCNTL is False
+        assert fresh_lock._HAS_MSVCRT is False
 
-        # _lock を reload して _HAS_FCNTL=False, _HAS_MSVCRT=False を効かせる
-        sys.modules.pop("analyzer.platform.lock", None)
-        sys.modules.pop("analyzer.hot_append", None)
-        import analyzer.platform.lock as fresh_lock  # noqa: E402
-        importlib.reload(fresh_lock)
-        import analyzer.hot_append as fresh_append  # noqa: E402
-        importlib.reload(fresh_append)
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append.append_event(
+            data_file, {"event_type": "x", "session_id": "s"}
+        )
 
-        try:
-            assert fresh_lock._HAS_FCNTL is False
-            assert fresh_lock._HAS_MSVCRT is False
+        events = _read_lines(data_file)
+        assert events == [{"event_type": "x", "session_id": "s"}]
 
-            data_file = tmp_path / "usage.jsonl"
-            fresh_append.append_event(
-                data_file, {"event_type": "x", "session_id": "s"}
-            )
-
-            events = _read_lines(data_file)
-            assert events == [{"event_type": "x", "session_id": "s"}]
-        finally:
-            # 後続テストのため module を本来の状態に戻す
-            sys.modules.pop("analyzer.hot_append", None)
-            sys.modules.pop("analyzer.platform.lock", None)
-            monkeypatch.delitem(sys.modules, "fcntl", raising=False)
-            monkeypatch.delitem(sys.modules, "msvcrt", raising=False)
+    def test_original_modules_are_back_after_degrade(self):
+        before = _reachable_modules()
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            degraded = _import_without_locking(monkeypatch)
+            assert _reachable_modules() == [degraded, degraded]
+        assert _reachable_modules() == before
 
 
 # ---------------------------------------------------------------------------
