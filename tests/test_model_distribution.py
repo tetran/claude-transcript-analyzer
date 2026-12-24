@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from _model_family_cases import MODEL_FAMILY_CASES  # noqa: E402
 from analyzer.cost import (  # noqa: E402
     _get_pricing,
     aggregate_model_distribution,
@@ -53,6 +54,11 @@ class TestInferModelFamily(unittest.TestCase):
         self.assertEqual(infer_model_family(""), "sonnet")
         self.assertEqual(infer_model_family(None), "sonnet")
 
+    def test_matches_shared_cases(self):
+        for model, family in MODEL_FAMILY_CASES:
+            with self.subTest(model=model):
+                self.assertEqual(infer_model_family(model), family)
+
 
 class TestAggregateModelDistribution(unittest.TestCase):
     """events list → 4-row dict (canonical order, NaN guard, total invariants)."""
@@ -80,6 +86,14 @@ class TestAggregateModelDistribution(unittest.TestCase):
         fable_row = next(r for r in result["families"] if r["family"] == "fable")
         self.assertEqual(fable_row["messages"], 1)
         self.assertEqual(fable_row["cost_usd"], 50.0)
+
+    def test_mythos_messages_and_cost_attributed_to_fable_row(self):
+        result = aggregate_model_distribution([self._au("claude-mythos-5", 0, 1_000_000)])
+        by_family = {r["family"]: (r["messages"], r["cost_usd"]) for r in result["families"]}
+        self.assertEqual(
+            by_family,
+            {"fable": (1, 50.0), "opus": (0, 0.0), "sonnet": (0, 0.0), "haiku": (0, 0.0)},
+        )
 
     def test_messages_pct_sums_to_one_within_tolerance(self):
         # opus 3 / sonnet 5 / haiku 2 → Σ pct = 1.0 ± 0.005 (Issue AC)

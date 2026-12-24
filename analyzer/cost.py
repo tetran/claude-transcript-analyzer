@@ -205,7 +205,7 @@ _FAMILY_CANONICAL_ORDER = ("fable", "opus", "sonnet", "haiku")
 def infer_model_family(model: str | None) -> str:
     """raw model ID → 'fable' / 'opus' / 'sonnet' / 'haiku' family 文字列.
 
-    substring match (lowercase)。未知 model や空文字 / None は 'sonnet' fallback
+    substring match (lowercase)。Mythos は 'fable' に含める (Issue #149)。未知 model や空文字 / None は 'sonnet' fallback
     (= `DEFAULT_PRICING` (sonnet-4-6) と意味論を一致させ、cost 推計と family
     rollup の double standard を作らない、cost-calculation-design.md §10 整合)。
 
@@ -216,7 +216,8 @@ def infer_model_family(model: str | None) -> str:
     Phase 1 `TestPricingHelperSemanticsContrast` で test レベルの drift guard 済)。
     """
     m = (model or "").lower()
-    if "fable" in m:
+    # Mythos は同世代の Fable と同じ単価で提供先も限られるため、独立した family にしない
+    if "fable" in m or "mythos" in m:
         return "fable"
     if "opus" in m:
         return "opus"

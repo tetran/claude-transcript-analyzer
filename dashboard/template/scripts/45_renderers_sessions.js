@@ -31,7 +31,8 @@
     // 優先順 fable → opus → haiku → sonnet は Python 側 infer_model_family と 1:1 契約
     function inferModelFamily(model) {
       const m = String(model || '').toLowerCase();
-      if (m.indexOf('fable') !== -1) return 'fable';
+      // Mythos は独立した family にせず fable に含める (理由は Python 側を参照)
+      if (m.indexOf('fable') !== -1 || m.indexOf('mythos') !== -1) return 'fable';
       if (m.indexOf('opus') !== -1) return 'opus';
       if (m.indexOf('haiku') !== -1) return 'haiku';
       if (m.indexOf('sonnet') !== -1) return 'sonnet';

@@ -35,6 +35,7 @@ import unittest
 from pathlib import Path
 
 from _dashboard_template_loader import load_assembled_template
+from _model_family_cases import MODEL_FAMILY_CASES
 
 _TEMPLATE_DIR = Path(__file__).parent.parent / "dashboard" / "template"
 _HELPERS_JS = _TEMPLATE_DIR / "scripts" / "10_helpers.js"
@@ -330,6 +331,13 @@ class TestSessionsRendererBehavior(unittest.TestCase):
         # `[1m]` context-window 変種も substring match で fable に解決 (Issue #128)
         out = self._run_node("window.__sessions.inferModelFamily('claude-fable-5[1m]')")
         self.assertEqual(out, "fable")
+
+    def test_infer_model_family_matches_shared_cases(self):
+        models = json.dumps([model for model, _ in MODEL_FAMILY_CASES])
+        out = self._run_node(f"{models}.map(m => window.__sessions.inferModelFamily(m))")
+        self.assertEqual(
+            list(zip([model for model, _ in MODEL_FAMILY_CASES], out)), MODEL_FAMILY_CASES
+        )
 
     # ---------- buildModelChips ----------
     def test_build_model_chips_single(self):
