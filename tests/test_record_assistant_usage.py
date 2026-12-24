@@ -569,27 +569,6 @@ class TestModuleLevelExports(_BaseFixture):
         from analyzer.rescan.assistant_usage import extract_assistant_usage
         self.assertTrue(callable(extract_assistant_usage))
 
-    def test_scan_dedup_keys_returns_session_message_id_set(self):
-        from analyzer.rescan.assistant_usage import scan_dedup_keys
-        _write_jsonl(self.usage_file, [
-            {"event_type": "assistant_usage", "session_id": "s1",
-             "message_id": "m1", "timestamp": "2026-05-01T10:00:00+00:00"},
-            {"event_type": "assistant_usage", "session_id": "s2",
-             "message_id": "m2", "timestamp": "2026-05-01T10:00:01+00:00"},
-            {"event_type": "skill_tool", "session_id": "s1",
-             "timestamp": "2026-05-01T10:00:02+00:00"},
-        ])
-        keys = scan_dedup_keys(self.usage_file)
-        self.assertIsInstance(keys, set)
-        self.assertIn(("s1", "m1"), keys)
-        self.assertIn(("s2", "m2"), keys)
-        self.assertEqual(len(keys), 2)
-
-    def test_scan_dedup_keys_empty_when_no_file(self):
-        from analyzer.rescan.assistant_usage import scan_dedup_keys
-        keys = scan_dedup_keys(self.tmpdir / "nonexistent.jsonl")
-        self.assertEqual(keys, set())
-
     def test_agent_id_from_filename_is_module_public(self):
         from analyzer.rescan.assistant_usage import agent_id_from_filename
         self.assertEqual(agent_id_from_filename(Path("agent-foo123.jsonl")), "foo123")

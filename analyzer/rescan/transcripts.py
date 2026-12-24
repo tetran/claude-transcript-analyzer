@@ -1,7 +1,7 @@
 """analyzer/rescan/transcripts.py — 過去トランスクリプト遡及スキャンの共通コア。
 
 ~/.claude/projects/ 以下の過去のトランスクリプト（.jsonl）を遡って解析し、
-usage.jsonl を一から作り直す（または追記する）ためのロジック。
+まだ記録の無い分を usage.jsonl に追記する（または一から作り直す）ためのロジック。
 
 Claude Code Hooks は導入後のイベントしか記録できないため、
 このコアで過去の使用履歴を遡及して収集できる。CLI 起動口は
@@ -14,70 +14,60 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from analyzer.archive.loader import iter_archive_events_unlocked
 from analyzer.builtin_commands import BUILTIN_COMMANDS
+from analyzer.hot_append import exclusive_access, write_event_lines
 from analyzer.rescan.assistant_usage import (
     extract_assistant_usage,
     agent_id_from_filename,
-    scan_dedup_keys,
 )
+from analyzer.rescan.unrecorded import RECORDED_EVENT_TYPES, select_unrecorded
+from analyzer.usage_log import Position, parse_events, read_later_lines, read_lines
 
 
-def _scan_existing_session_ids(data_file: Path) -> set[str]:
-    """既存 usage.jsonl の session_start session_id 集合を返す。"""
-    ids: set[str] = set()
-    if not data_file.exists():
-        return ids
-    try:
-        text = data_file.read_text(encoding="utf-8")
-    except OSError:
-        return ids
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            ev = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        if ev.get("event_type") == "session_start":
-            sid = ev.get("session_id", "") or ""
-            if sid:
-                ids.add(sid)
-    return ids
+def _archived_events(data_file: Path) -> list[dict]:
+    env_value = os.environ.get("ARCHIVE_DIR")
+    archive_dir = Path(env_value) if env_value else data_file.parent / "archive"
+    return [
+        ev for ev in iter_archive_events_unlocked(archive_dir)
+        if ev.get("event_type") in RECORDED_EVENT_TYPES
+    ]
 
 
-def write_events_with_dedup(
-    events: list[dict],
-    output_path: Path,
-    existing_keys: set | None = None,
-) -> None:
-    """assistant_usage / session_start を dedup して output_path に追記。
+def _recorded_events(data_file: Path) -> tuple[list[dict], Position]:
+    """記録済みの event と、usage.jsonl を読み終えた位置を返す。
 
-    - assistant_usage: (session_id, message_id) first-wins
-    - session_start: session_id first-wins (rescan 2 回目 / live hook 共存で重複しない)
-    - その他 event (skill_tool / subagent_start 等): dedup せず append
-    existing_keys が None のとき output_path から自動取得する。
+    archive job は archive に書いてから usage.jsonl を差し替える。lock 無しで読んでも移送中の
+    event を見落とさないよう、usage.jsonl を先に読む。
     """
-    if existing_keys is None:
-        existing_keys = scan_dedup_keys(output_path)
-    existing_session_ids = _scan_existing_session_ids(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("a", encoding="utf-8", newline="\n") as f:
-        seen_keys: set = set(existing_keys)
-        seen_sessions: set = set(existing_session_ids)
-        for ev in events:
-            et = ev.get("event_type")
-            if et == "assistant_usage":
-                key = (ev.get("session_id", ""), ev.get("message_id", ""))
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-            elif et == "session_start":
-                sid = ev.get("session_id", "") or ""
-                if sid in seen_sessions:
-                    continue
-                seen_sessions.add(sid)
-            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    lines, position = read_lines(data_file)
+    hot = list(parse_events(lines, RECORDED_EVENT_TYPES))
+    return hot + _archived_events(data_file), position
+
+
+def write_events_with_dedup(events: list[dict], output_path: Path) -> int:
+    """まだ記録の無い event だけを追記し、その件数を返す。
+
+    再実行しても、live hook の記録や archive に移った分と重なっても、件数は増えない。
+    対応付けの規則は `analyzer/rescan/unrecorded.py` を参照。
+    """
+    recorded, position = _recorded_events(output_path)
+    candidates = select_unrecorded(events, recorded)
+    if not candidates:
+        return 0
+    with exclusive_access(output_path):
+        # live hook を待たせないよう、lock の中では増えた分だけを読む
+        later = read_later_lines(output_path, position)
+        if later.is_replaced:
+            # archive に移った分は usage.jsonl に無いので、全部を読み直す。archive job と
+            # ちょうど重なったときだけ起きる
+            unrecorded = select_unrecorded(events, _recorded_events(output_path)[0])
+        else:
+            added = list(parse_events(later.lines, RECORDED_EVENT_TYPES))
+            unrecorded = select_unrecorded(candidates, added)
+        write_event_lines(output_path, unrecorded)
+    return len(unrecorded)
+
 
 _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_DATA_FILE)))

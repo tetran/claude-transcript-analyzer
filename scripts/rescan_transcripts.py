@@ -61,9 +61,10 @@ def main() -> None:
 
     if args.overwrite:
         write_events(events, DATA_FILE, append=False)
+        written = len(events)
     else:
-        write_events_with_dedup(events, DATA_FILE)
-    print(f"Wrote {len(events)} events to {DATA_FILE}")
+        written = write_events_with_dedup(events, DATA_FILE)
+    print(f"Wrote {written} of {len(events)} events to {DATA_FILE}")
 
 
 if __name__ == "__main__":

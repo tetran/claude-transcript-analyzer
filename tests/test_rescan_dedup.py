@@ -175,3 +175,195 @@ class TestIdsFromTranscript:
 
     def test_prompt_id_key_is_omitted_when_absent(self):
         assert "prompt_id" not in self._event(_slash_row("/a", None, "u1"))
+
+
+class TestRescanTwice:
+    def test_separate_invocations_are_all_kept_and_do_not_increase(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        for _ in range(3):
+            _rescan(projects, usage_file)
+            assert _counts(usage_file) == _SESSION_COUNTS
+
+    def test_repeated_command_in_one_prompt(self, projects, usage_file):
+        """`/a /a` は 1 つの prompt_id で 2 回の起動"""
+        _write_transcript(projects, [
+            _slash_row("/a", "p1", "u1"), _slash_row("/a", "p1", "u2"),
+        ])
+        for _ in range(2):
+            _rescan(projects, usage_file)
+            assert _skills(usage_file) == ["/a", "/a"]
+
+    def test_rows_added_after_the_first_rescan_are_recorded(self, projects, usage_file):
+        _write_transcript(projects, _SESSION[:1])
+        _rescan(projects, usage_file)
+        _write_transcript(projects, _SESSION)
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == _SESSION_COUNTS
+
+
+class TestRescanAfterLiveHook:
+    def test_recorded_session_does_not_increase(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        for prompt_id in ("p1", "p2"):
+            _live_submit("/a", prompt_id)
+            _live_expansion("/a", prompt_id)
+        for tool_use_id in ("toolu_1", "toolu_2"):
+            _live_skill("k", tool_use_id)
+        for tool_use_id in ("toolu_3", "toolu_4"):
+            _live_agent("Explore", tool_use_id)
+        _rescan(projects, usage_file)
+        counts = _counts(usage_file)
+        del counts["slash_command_pair"]
+        assert counts == _SESSION_COUNTS
+
+    def test_only_missing_invocation_is_added(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        _live_submit("/a", "p2")
+        _live_skill("k", "toolu_2")
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == _SESSION_COUNTS
+
+    def test_stacked_commands(self, projects, usage_file):
+        _write_transcript(projects, [
+            _slash_row("/a", "p1", "u1"), _slash_row("/b", "p1", "u2"),
+        ])
+        _live_submit("/a /b", "p1")
+        _live_expansion("/a", "p1")
+        _live_expansion("/b", "p1")
+        _rescan(projects, usage_file)
+        assert _skills(usage_file) == ["/a", "/b"]
+
+    def test_missing_one_of_stacked_commands_is_added(self, projects, usage_file):
+        _write_transcript(projects, [
+            _slash_row("/a", "p1", "u1"), _slash_row("/b", "p1", "u2"),
+        ])
+        _live_expansion("/b", "p1")
+        _rescan(projects, usage_file)
+        assert sorted(_skills(usage_file)) == ["/a", "/b"]
+
+    @pytest.mark.parametrize(("typed", "in_transcript"), [("/a", "/p:a"), ("/review", "/code-review")])
+    def test_unresolved_name_recorded_only_by_submit(self, projects, usage_file, typed, in_transcript):
+        _write_transcript(projects, [_slash_row(in_transcript, "p1", "u1")])
+        _live_submit(typed, "p1")
+        _rescan(projects, usage_file)
+        assert len(_skills(usage_file)) == 1
+
+
+class TestEventsWithoutId:
+    """対応付ける値の無い旧 event は、session と名前で 1 件ずつ対応付ける (増やさない側)"""
+
+    def test_slash_command_without_prompt_id(self, projects, usage_file):
+        _write_transcript(projects, _SESSION[:2])
+        for _ in range(2):
+            _live_submit("/a")
+            _live_expansion("/a")
+        _rescan(projects, usage_file)
+        assert _skills(usage_file) == ["/a", "/a"]
+
+    def test_short_name_without_prompt_id(self, projects, usage_file):
+        _write_transcript(projects, [_slash_row("/p:a", "p1", "u1")])
+        _live_submit("/a")
+        _rescan(projects, usage_file)
+        assert _skills(usage_file) == ["/a"]
+
+    def test_transcript_without_prompt_id(self, projects, usage_file):
+        _write_transcript(projects, [_slash_row("/a", None, "u1")])
+        _live_submit("/a", "p1")
+        for _ in range(2):
+            _rescan(projects, usage_file)
+        assert _skills(usage_file) == ["/a"]
+
+    def test_tools_recorded_by_an_older_rescan(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        old = [{k: v for k, v in ev.items() if k not in ("tool_use_id", "prompt_id")}
+               for ev in scan_all(projects)]
+        _write_jsonl(usage_file, old)
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == _SESSION_COUNTS
+
+    def test_one_record_cancels_only_one_invocation(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        _write_jsonl(usage_file, [
+            {"event_type": "skill_tool", "skill": "k", "session_id": "s1",
+             "timestamp": "2026-12-01T10:00:03+00:00"},
+        ])
+        _rescan(projects, usage_file)
+        assert _counts(usage_file)["skill_tool"] == 2
+
+    @pytest.mark.parametrize("other", [{"session_id": "s2"}, {"skill": "other"}])
+    def test_other_session_or_name_is_not_matched(self, projects, usage_file, other):
+        _write_transcript(projects, [_skill_row("k", "toolu_1", "u1")])
+        _write_jsonl(usage_file, [
+            {"event_type": "skill_tool", "skill": "k", "session_id": "s1",
+             "timestamp": "2026-12-01T10:00:03+00:00", **other},
+        ])
+        _rescan(projects, usage_file)
+        assert _counts(usage_file)["skill_tool"] == 2
+
+
+class TestArchivedEvents:
+    def _archive(self, usage_file: Path) -> None:
+        archive = usage_file.parent / "archive" / "2026-12.jsonl.gz"
+        archive.parent.mkdir(parents=True)
+        with gzip.open(archive, "wt", encoding="utf-8") as f:
+            f.write(usage_file.read_text(encoding="utf-8"))
+        replacement = usage_file.with_suffix(".tmp")
+        replacement.write_text("", encoding="utf-8")
+        os.replace(replacement, usage_file)
+
+    def test_archived_events_are_not_appended_again(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        _rescan(projects, usage_file)
+        self._archive(usage_file)
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == Counter()
+
+    def test_archived_between_read_and_append(self, projects, usage_file, monkeypatch):
+        _write_transcript(projects, _SESSION)
+        _write_jsonl(usage_file, [])
+        events = scan_all(projects)
+        _run_before_lock(monkeypatch, lambda: (_rescan(projects, usage_file), self._archive(usage_file)))
+        write_events_with_dedup(events, usage_file)
+        assert _counts(usage_file) == Counter()
+
+
+def _run_before_lock(monkeypatch, action) -> None:
+    """既存の記録を読んだ後、排他 lock を取る直前に action を 1 回だけ挟む。"""
+    acquire = lock.acquire_exclusive
+    pending = [action]
+
+    def act_then_acquire(fd, **kwargs):
+        if pending:
+            pending.pop()()
+        acquire(fd, **kwargs)
+
+    monkeypatch.setattr(lock, "acquire_exclusive", act_then_acquire)
+
+
+class TestOverlapWithLiveHook:
+    def test_events_recorded_between_read_and_append(self, projects, usage_file, monkeypatch):
+        _write_transcript(projects, _SESSION)
+        events = scan_all(projects)
+        _run_before_lock(monkeypatch, lambda: _write_jsonl(usage_file, events))
+        write_events_with_dedup(events, usage_file)
+        assert _counts(usage_file) == _SESSION_COUNTS
+
+    def test_live_hook_is_locked_out_from_the_last_check_to_the_append(
+        self, projects, usage_file, monkeypatch
+    ):
+        """最後の確認と追記の間に live hook が割り込めるなら、同じ起動が 2 件になる"""
+        _write_transcript(projects, _SESSION[:1])
+        live = threading.Thread(target=_live_submit, args=("/a", "p1"))
+        read_later_lines = transcripts.read_later_lines
+
+        def read_then_let_live_hook_try(*args):
+            result = read_later_lines(*args)
+            live.start()
+            live.join(timeout=0.3)
+            assert live.is_alive()
+            return result
+
+        monkeypatch.setattr(transcripts, "read_later_lines", read_then_let_live_hook_try)
+        write_events_with_dedup(scan_all(projects), usage_file)
+        live.join(timeout=30)
+        assert not live.is_alive()

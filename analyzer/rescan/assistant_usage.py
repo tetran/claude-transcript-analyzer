@@ -178,17 +178,6 @@ def _valid_agent_ids(lines: list[bytes], session_id: str) -> set[str]:
     }
 
 
-def scan_dedup_keys(data_file: Path) -> set:
-    """全期間の `(session_id, message_id)` dedup set を返す (rescan 用)。
-
-    session 引数を取らない: rescan は全 session 横断で dedup する必要があるため。
-    """
-    try:
-        return _message_keys(data_file.read_bytes().split(b"\n"))
-    except OSError:
-        return set()
-
-
 class _Snapshot(NamedTuple):
     """ある時点の usage.jsonl から読み取った状態と、読み終えた位置。"""
 

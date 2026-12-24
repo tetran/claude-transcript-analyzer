@@ -25,15 +25,16 @@ usage.jsonl への lock 付き append (Issue #30 Phase A1 + codex 5th review P1
 設計上の不変条件:
 - 非競合 hot path の overhead は ~µs オーダー (lock acquire + write + release)
 - 競合時の wait は EX の hold duration で bounded。EX を取るのは archive_usage.py と
-  `append_derived_event` (slash コマンドの hook) / `append_selected_events` (assistant_usage の hook)。
-  hook 側は通常、ファイル末尾の読み取りと追記のみ
+  `append_derived_event` (slash コマンドの hook) / `append_selected_events` (assistant_usage の hook) と
+  `exclusive_access` (rescan)。hook と rescan の追記は通常、ファイル末尾の読み取りと追記のみ
 - record_*.py 全てがこのモジュール経由で append することで lock の取りこぼしを防ぐ
 """
+import contextlib
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 from analyzer.platform import lock as _lock
 
@@ -97,7 +98,20 @@ def _record_drop_alert(event: dict) -> None:
         pass
 
 
-def _write_event_lines(data_file: Path, events: list[dict]) -> None:
+@contextlib.contextmanager
+def exclusive_access(data_file: Path) -> Iterator[None]:
+    """usage.jsonl を他の hook と archive job から守る排他 lock。rescan 用。
+
+    hook と違い、lock を取れなければ OSError をそのまま上げる。手動で実行する rescan は、
+    drop alert を残して黙って終わるより、失敗して再実行してもらう方がよい。
+    """
+    data_file.parent.mkdir(parents=True, exist_ok=True)
+    with _lock.exclusive_lock(_resolve_lock_path(data_file)):
+        yield
+
+
+def write_event_lines(data_file: Path, events: list[dict]) -> None:
+    """lock を取った状態で呼ぶこと。"""
     if not events:
         return
     lines = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events)
@@ -129,7 +143,7 @@ def _append_under_lock(
             return
 
         try:
-            _write_event_lines(data_file, select(events))
+            write_event_lines(data_file, select(events))
         finally:
             _lock.release(fd)
     finally:

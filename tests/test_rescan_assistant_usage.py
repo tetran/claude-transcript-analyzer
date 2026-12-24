@@ -4,7 +4,7 @@
 - main transcript からの backfill (source="main")
 - per-subagent transcript からの backfill (source="subagent")
 - Issue #93 filter (subagent_type == "" skip)
-- (session_id, message_id) first-wins dedup (idempotent)
+- message_id first-wins dedup (idempotent)
 - live hook ↔ rescan の二重観測 dedup
 """
 import json
@@ -290,15 +290,7 @@ class TestRescanIdempotent:
 
         assert count_after_second_rescan == count_before_second_rescan
 
-    def test_rescan_twice_keeps_assistant_usage_count_stable_but_doubles_skill_tool_count(
-        self, tmp_path
-    ):
-        """assistant_usage and session_start are deduped; skill_tool intentionally not.
-
-        AC scope is `assistant_usage` + `session_start` idempotency only.
-        skill_tool / subagent_start / user_slash_command are intentionally not deduped —
-        use `--overwrite` for clean reset (see docs/reference/prompt-persistence.md v0.8.0).
-        """
+    def test_rescan_twice_keeps_every_event_as_is(self, tmp_path):
         transcripts_dir = tmp_path / "projects"
         session_file = transcripts_dir / "-p-proj" / "sess1.jsonl"
         skill_row = {
@@ -320,26 +312,12 @@ class TestRescanIdempotent:
         usage_file = tmp_path / "usage.jsonl"
 
         _run_rescan(transcripts_dir, usage_file)
-        au_after_1 = len(_au_events(usage_file))
-        skill_after_1 = sum(
-            1 for e in _read_events(usage_file) if e.get("event_type") == "skill_tool"
-        )
-        session_start_after_1 = sum(
-            1 for e in _read_events(usage_file) if e.get("event_type") == "session_start"
-        )
-
+        after_first = _read_events(usage_file)
+        assert {e["event_type"] for e in after_first} == {
+            "session_start", "skill_tool", "assistant_usage",
+        }
         _run_rescan(transcripts_dir, usage_file)
-        au_after_2 = len(_au_events(usage_file))
-        skill_after_2 = sum(
-            1 for e in _read_events(usage_file) if e.get("event_type") == "skill_tool"
-        )
-        session_start_after_2 = sum(
-            1 for e in _read_events(usage_file) if e.get("event_type") == "session_start"
-        )
-
-        assert au_after_2 == au_after_1             # (a) assistant_usage は増えない
-        assert session_start_after_2 == session_start_after_1  # (b) session_start も増えない
-        assert skill_after_2 == skill_after_1 * 2  # (c) skill_tool は意図的に 2 倍
+        assert _read_events(usage_file) == after_first
 
 
 # ---------------------------------------------------------------------------
