@@ -415,3 +415,38 @@ class TestOverlapWithLiveHook:
         write_events_with_dedup(scan_all(projects), usage_file)
         live.join(timeout=30)
         assert not live.is_alive()
+
+
+class TestOverwrite:
+    def _overwrite(self, projects: Path) -> None:
+        subprocess.run(
+            [sys.executable, str(_SCRIPT), "--overwrite", "--transcripts-dir", str(projects)],
+            check=True, capture_output=True, env=os.environ.copy(),
+        )
+
+    def test_waits_for_the_lock(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        _write_jsonl(usage_file, [{"event_type": "notification"}])
+        with lock.exclusive_lock(Path(f"{usage_file}.lock")):
+            overwrite = threading.Thread(target=self._overwrite, args=(projects,))
+            overwrite.start()
+            overwrite.join(timeout=2)
+            assert overwrite.is_alive()
+            assert _counts(usage_file) == Counter(notification=1)
+        overwrite.join(timeout=30)
+        assert _counts(usage_file) == _SESSION_COUNTS
+
+    def test_streamed_message_is_written_once(self, projects, usage_file):
+        """1 つの message は、content block ごとに複数の行に分かれる"""
+        _write_transcript(projects, [_message_row("m1", "u1", 1), _message_row("m1", "u2", 1)])
+        self._overwrite(projects)
+        assert _counts(usage_file)["assistant_usage"] == 1
+
+    def test_replaces_the_file(self, projects, usage_file):
+        """live hook は inode の変化で差し替えに気づく。書き直しでは、読んだ位置より後だけを見て重複させる"""
+        _write_transcript(projects, _SESSION)
+        _write_jsonl(usage_file, [{"event_type": "notification"}])
+        before = usage_file.stat().st_ino
+        self._overwrite(projects)
+        assert usage_file.stat().st_ino != before
+        assert [p.name for p in usage_file.parent.glob("*.tmp")] == []

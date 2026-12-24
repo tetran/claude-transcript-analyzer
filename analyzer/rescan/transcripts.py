@@ -69,6 +69,28 @@ def write_events_with_dedup(events: list[dict], output_path: Path) -> int:
     return len(unrecorded)
 
 
+def overwrite_events(events: list[dict], output_path: Path) -> int:
+    """output_path の中身を捨て、archive に無い event で作り直し、その件数を返す。
+
+    排他 lock が防ぐのは、live hook の書き込みや archive job との混ざり合いだけ。次は失われる:
+
+    - transcript から作れない記録 (notification、session_end、compact、所要時間など) の全部
+    - transcript が残っていない過去の記録の全部
+    - transcript を読んだ後、この関数が lock を取るまでに live hook が書いた記録
+    """
+    tmp = output_path.with_name(f"{output_path.name}.{os.getpid()}.tmp")
+    with exclusive_access(output_path):
+        kept = select_unrecorded(events, _archived_events(output_path))
+        # 書き直さずに差し替える: live hook は inode の変化で、読み終えた位置が無効になったと知る
+        try:
+            tmp.write_bytes(b"")
+            write_event_lines(tmp, kept)
+            os.replace(tmp, output_path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return len(kept)
+
+
 _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_DATA_FILE)))
 
@@ -366,12 +388,3 @@ def scan_all(transcripts_dir: Path) -> list[dict]:
 
     all_events.sort(key=sort_key)
     return all_events
-
-
-def write_events(events: list[dict], output_path: Path, append: bool = False) -> None:
-    # newline="\n" 固定で Windows text mode の \r\n 変換を抑止 (Issue #24)。
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    mode = "a" if append else "w"
-    with output_path.open(mode, encoding="utf-8", newline="\n") as f:
-        for ev in events:
-            f.write(json.dumps(ev, ensure_ascii=False) + "\n")

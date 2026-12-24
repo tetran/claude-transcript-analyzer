@@ -1,7 +1,7 @@
 """scripts/rescan_transcripts.py — 過去トランスクリプト遡及スキャンの CLI 起動口。
 
 ~/.claude/projects/ 以下の過去のトランスクリプト（.jsonl）を遡って解析し、
-usage.jsonl を一から作り直す（または追記する）スクリプト。
+まだ記録の無い分を usage.jsonl に追記する（--overwrite なら一から作り直す）スクリプト。
 
 コアロジックは analyzer/rescan/transcripts.py に集約されており、この leaf は
 argparse と main() だけを持つ薄い起動口。
@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analyzer.rescan.transcripts import (  # noqa: E402
     DATA_FILE,
+    overwrite_events,
     scan_all,
-    write_events,
     write_events_with_dedup,
 )
 
@@ -34,7 +34,10 @@ def main() -> None:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Overwrite existing usage.jsonl instead of appending (BC break escape hatch)",
+        help=(
+            "Discard usage.jsonl and rebuild it from transcripts. Loses records that transcripts "
+            "do not have and records written while scanning; close Claude Code sessions first"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -59,11 +62,8 @@ def main() -> None:
         print(f"Found {len(events)} events (dry-run, not writing)")
         return
 
-    if args.overwrite:
-        write_events(events, DATA_FILE, append=False)
-        written = len(events)
-    else:
-        written = write_events_with_dedup(events, DATA_FILE)
+    write = overwrite_events if args.overwrite else write_events_with_dedup
+    written = write(events, DATA_FILE)
     print(f"Wrote {written} of {len(events)} events to {DATA_FILE}")
 
 

@@ -357,9 +357,9 @@ class TestScanAll:
         assert "Scanning" in stderr_buf.getvalue()
 
 
-# ========== Phase 5: write_events ==========
+# ========== Phase 5: overwrite_events ==========
 
-class TestWriteEvents:
+class TestOverwriteEvents:
     def _make_event(self, skill: str) -> dict:
         return {
             "event_type": "skill_tool",
@@ -370,35 +370,25 @@ class TestWriteEvents:
             "timestamp": "2026-01-01T00:00:00+00:00",
         }
 
-    def test_write_events_overwrites_existing_file(self, tmp_path):
+    def test_overwrite_events_overwrites_existing_file(self, tmp_path):
         out = tmp_path / "usage.jsonl"
         out.write_text(json.dumps(self._make_event("old-skill")) + "\n", encoding="utf-8")
 
-        rs.write_events([self._make_event("new-skill")], out, append=False)
+        rs.overwrite_events([self._make_event("new-skill")], out)
 
         events = read_events(out)
         assert len(events) == 1
         assert events[0]["skill"] == "new-skill"
 
-    def test_write_events_append_mode_adds_to_existing(self, tmp_path):
-        out = tmp_path / "usage.jsonl"
-        rs.write_events([self._make_event("skill-a")], out, append=False)
-        rs.write_events([self._make_event("skill-b")], out, append=True)
-
-        events = read_events(out)
-        assert len(events) == 2
-        assert events[0]["skill"] == "skill-a"
-        assert events[1]["skill"] == "skill-b"
-
-    def test_write_events_creates_parent_directory(self, tmp_path):
+    def test_overwrite_events_creates_parent_directory(self, tmp_path):
         nested = tmp_path / "a" / "b" / "c" / "usage.jsonl"
-        rs.write_events([self._make_event("skill-x")], nested, append=False)
+        rs.overwrite_events([self._make_event("skill-x")], nested)
         assert nested.exists()
 
-    def test_write_events_writes_valid_jsonl(self, tmp_path):
+    def test_overwrite_events_writes_valid_jsonl(self, tmp_path):
         out = tmp_path / "usage.jsonl"
         events = [self._make_event("skill-a"), self._make_event("skill-b")]
-        rs.write_events(events, out, append=False)
+        rs.overwrite_events(events, out)
 
         lines = out.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 2
