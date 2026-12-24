@@ -855,20 +855,25 @@ Overview の KPI (sessions / resume rate / compactions / permission gate) が使
 
 ### period 指定時の数え方
 
-`total_sessions` は「period 内に event が 1 件以上あり、`session_start` を観測した session」の数。
+`total_sessions` は「period 内に `session_end` 以外の event が 1 件以上あり、`session_start` を観測した session」の数。
 `session_start` 自体は period より前でもよい。
 
 | period より前 | period 内 | `total_sessions` | `resume_count` |
 |---|---|---|---|
 | `startup` | `resume` (何回でも) | 1 | 1 |
 | `startup` | compact (`compact_start`、`source="compact"`) のみ | 1 | 0 |
-| `startup` | `session_start` 以外の event のみ | 1 | 0 |
-| `startup` → `resume` | `resume` 以外の event のみ | 1 | 0 |
+| `startup` | `assistant_usage` など、`session_start` / `session_end` 以外の event がある | 1 | 0 |
+| `startup` | `session_end` のみ | 0 | 0 |
+| なし | `startup` → `session_end` | 1 | 0 |
+| `startup` → `resume` | `assistant_usage` など、`session_start` / `session_end` 以外の event がある | 1 | 0 |
 | `startup` → `resume` | なし | 0 | 0 |
 
-period 内の `session_start` だけを数えない理由: period をまたいで続く session が
-`session_breakdown` には出るのに `total_sessions` から漏れ、件数が食い違うため。
-この定義では `session_breakdown` に出る session は必ず `total_sessions` に含まれる。
+period 内の `session_start` だけに絞らない理由: period より前に始まり period 内に
+`assistant_usage` がある session は `session_breakdown` に出るため、`total_sessions` から
+漏れると件数が食い違う。この定義では `session_breakdown` に出る session は必ず `total_sessions` に含まれる。
+
+`session_end` を除く理由: 放置していた session を閉じただけで、その period の件数が
+増えてしまうため。`session_end` だけの session は `session_breakdown` にも出ない。
 
 ### 他の panel の件数との関係
 
