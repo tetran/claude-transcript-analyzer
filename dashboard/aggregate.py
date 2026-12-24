@@ -467,9 +467,8 @@ def aggregate_permission_breakdowns(events: list[dict], top_n: int = TOP_N) -> d
     user_slash_command は対象外 (Issue 本文「`skill_tool` / `subagent_start`」明記;
     slash command はモデル発話の prefix で tool 実行を伴わず permission の起因に
     ならない)。subagent invocation の interval 解釈は
-    `subagent_metrics.usage_invocation_intervals()` に委譲する (paired stop の
-    duration_ms を fallback に使うことで lifecycle-only invocation の interval
-    縮退を防ぐ)。
+    `subagent_metrics.usage_invocation_intervals()` に委譲する (開始から stop までを
+    interval とすることで、非同期起動や lifecycle-only invocation の縮退を防ぐ)。
 
     sort: prompt_count 降順 → 同点は name 昇順。`prompt_count == 0` は出力から除外
     (top-N は prompt_count 降順で切る慣習)。`permission_rate > 1.0` は normal な
@@ -493,9 +492,8 @@ def aggregate_permission_breakdowns(events: list[dict], top_n: int = TOP_N) -> d
             notif_by_session.setdefault(session, []).append(ev)
 
     # subagent invocation は usage_invocation_intervals で dedup 済み 1 invocation 1 interval を取る。
-    # paired stop の duration_ms を fallback に使うため lifecycle-only invocation
-    # (`record_subagent.py` は subagent_lifecycle_start に duration_ms を書かない)
-    # でも interval が point に縮退せず長時間 invocation 中の permission を拾える。
+    # 開始から stop までを interval とするので、duration_ms を持たない非同期起動や
+    # lifecycle-only invocation でも point に縮退せず、長時間 invocation 中の permission を拾える。
     subagent_intervals_by_session: dict[str, list[tuple[float, float, dict]]] = {}
     for start_ts, end_ts, ev in usage_invocation_intervals(events):
         session = ev.get("session_id", "")

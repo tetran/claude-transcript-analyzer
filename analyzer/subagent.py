@@ -224,8 +224,9 @@ def usage_invocation_intervals(events: list[dict]) -> list[tuple[float, float, d
     """各 subagent invocation の `(start_epoch, end_epoch, rep_ev)` を返す。
 
     `usage_invocation_events()` と同じ invocation 同定 + 代表イベント選択を行いつつ、
-    `aggregate_subagent_metrics` と同じ start↔stop pairing 結果を使って
-    **paired stop の duration_ms を fallback** に組み込む。
+    `aggregate_subagent_metrics` と同じ start↔stop pairing 結果を使う。subagent_id を持つ
+    invocation は開始から stop まで、持たない旧 event は **paired stop の duration_ms を
+    fallback** に組み込んだ区間になる。
 
     permission attribution (Issue #61 / A2) で execution-window cover 判定を行う
     ときに、lifecycle-only invocation (`record_subagent.py:_handle_subagent_start` は
