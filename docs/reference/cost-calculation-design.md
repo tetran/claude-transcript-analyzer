@@ -315,6 +315,18 @@ per-subagent transcript の収集は **Issue #93 で確定した `subagent_type 
   - 価格改定履歴は公式 release notes (`https://platform.claude.com/docs/en/release-notes/api`)
     に日付付きで記録される。Models API には価格フィールドが無く、現行価格を
     プログラムから引く公式 API は存在しないため、本 module の手動 pin が唯一の経路
+- **2026-12-24 追加 pin (Issue #139)**: 以下を同 URL から追加 pin
+  (input / output / cache read / 5m write / 1h write)
+  - Fable 5.2 / Mythos 5.2: $8 / $40 / $0.20 / $10 / $16
+  - Fable 5.1 / Mythos 5.1: $10 / $50 / $0.25 / $12.50 / $20
+  - Mythos 5: $10 / $50 / $1 / $12.50 / $20
+  - Opus 5.6 / 5.5: $4 / $20 / $0.20 / $5 / $8
+  - Sonnet 5.6 / 5.5: $2 / $10 / $0.10 / $2.50 / $4
+  - Haiku 5.5 (prompt 100K token 以下): $0.10 / $0.50 / $0.01 / $0.125 / $0.20
+  - cache read の倍率は model により 0.1x / 0.05x / 0.025x と異なる。§2 の
+    「input の 1/10 固定」は成り立たないため、input から導出せず単価を直接持つ
+  - 既存 model にも 1h write 単価を追加した。公式表から消えた 3.x は、同ページの
+    倍率規則 (base input の 2x) から算出
 
 ### `[1m]` context-window suffix の正規化 (Issue #128)
 
@@ -332,10 +344,13 @@ suffix を落として base model に解決する。
   登録漏れ事故を再生産するため)
 - 未知 model の Sonnet fallback 設計 (§2) は**変更なし**: `claude-unknown[1m]` は
   正規化後も未知のまま DEFAULT_PRICING に落ちる
-- **5-minute cache write のみ採用**: Anthropic は 5m / 1h で cache write 単価が異なる
-  (5m: 1.25x base、1h: 2x base)。transcript の `cache_creation_input_tokens` には
-  TTL の区別が無い (= 観測不能) ため default の 5m を採用。1h 利用が一般化したら
-  schema 拡張で別 field 化する将来 issue
+- **cache write は TTL 別の単価で計算 (Issue #139)**: 5m は 1.25x base、1h は 2x base。
+  当初は合計の `cache_creation_input_tokens` しか見ておらず全量を 5m 単価としていたが、
+  transcript の `cache_creation.ephemeral_1h_input_tokens` を `cache_creation_1h_tokens`
+  として記録し、1h 分を 1h 単価で計算するようにした。内訳の無い event (導入前の記録を
+  含む) は TTL を判別できないため 5m 単価のままで、過去データの補完はしない
+- **Haiku 5.5 の 100K 超料金は未適用**: prompt が 100,000 token を超える request は
+  全単価が 5 倍になるが、常に 100K 以下の単価で計算する (該当 message は過小計上)
 - **`inference_geo` の 1.1x multiplier 未適用**: data-residency 機能 (US-only routing)
   使用時 +10% だが、global routing が default のため大半は影響なし。`assistant_usage.inference_geo`
   には raw 値が記録される (集計表示は将来 issue)
