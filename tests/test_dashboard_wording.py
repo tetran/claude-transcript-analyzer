@@ -307,3 +307,12 @@ def test_empty_state_messages_unified():
     assert matches, "empty 状態セルが 1 件もマッチしない (regex 不一致の可能性)"
     for txt in matches:
         assert txt.strip() == "no data", f"empty state {txt!r} が 'no data' でない"
+
+
+def test_session_kpi_help_matches_unique_session_count():
+    """Issue #148: session は session_id 単位で数える。開始回数を数えていた頃の説明を残さない。"""
+    template = _load()
+    for stale in ("セッションの開始回数", "別セッションとして数える", "セッション開始のうち"):
+        assert stale not in template, stale
+    for claim in ("同じ <code>session_id</code> は 1 件", "1 回以上 Resume された session の割合"):
+        assert claim in template, claim
