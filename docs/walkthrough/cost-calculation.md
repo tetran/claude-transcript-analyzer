@@ -193,11 +193,14 @@ return round(cost, 4)
 
 ## 第 3 章: 価格表マッチングと未知モデルフォールバック 🎯
 
-価格表は `analyzer.cost.MODEL_PRICING` に Python dict で持っていて、key は **公式モデルID** を元にしています。`_get_pricing(model)` は次の 3 段階で rate を返します:
+価格表は `analyzer.cost.MODEL_PRICING` に Python dict で持っていて、key は **公式モデルID** を元にしています。モデル ID から key を決めるのは `_resolve_pricing_key(model)` です。`claude-fable-5[1m]` のような `[...]` は取り除いてから、次の順に探します:
 
-1. **完全一致**: `MODEL_PRICING[model]` がそのまま hit
+1. **完全一致**: `MODEL_PRICING` に同じ key があればそれを使う
 2. **token-boundary prefix match (longest wins) で判定**: `claude-haiku-4-5-20251001` のような date-suffix 付き ID は `claude-haiku-4-5-` プレフィックスで hit。`claude-opus-4` と `claude-opus-4-5` の両方が `startswith` で当たるケースは **長い方** が勝つ
-3. **Sonnet fallback**: どれも hit しなければ `claude-sonnet-4-6` として扱う。
+
+どちらにも当たらなければ `None` を返します。
+
+その key で rate を選ぶのが `_get_pricing(model, prompt_tokens=0, speed=None)` です。key が `None` なら **Sonnet fallback** で `claude-sonnet-4-6` の rate を返します。`prompt_tokens` と `speed` は、このあとの「同じモデルでも単価が変わる 2 つの条件」の判定に使います。省略すると `MODEL_PRICING` の rate になります。
 
 実際に呼んでみます。
 
@@ -227,7 +230,7 @@ claude-future-model-99            input=$ 3.00  output=$ 15.00  cache_read=$0.30
 
 読み方:
 
-- `claude-opus-4` ($15) と `claude-opus-4-5` ($5) は **3 倍違う**。longest-match を取り違えると致命的なので、`_get_pricing` は `model.startswith(p + "-")` (= 末尾 `-` 付き) で token-boundary 比較してから `max(matches, key=len)` で勝者を選ぶ
+- `claude-opus-4` ($15) と `claude-opus-4-5` ($5) は **3 倍違う**。longest-match を取り違えると致命的なので、`_resolve_pricing_key` は `model.startswith(p + "-")` (= 末尾 `-` 付き) で token-boundary 比較してから `max(matches, key=len)` で勝者を選ぶ
 - `claude-future-model-99` のような未知 model は Sonnet 4.6 の rate にフォールバックします。新 model 登場で UI が空になったり例外で落ちたりしないための **silent な安全側設計**
 
 ### 同じモデルでも単価が変わる 2 つの条件
