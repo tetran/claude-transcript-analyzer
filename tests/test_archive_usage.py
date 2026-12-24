@@ -212,6 +212,7 @@ class TestStructuralFingerprint:
         all_event_types = {
             "skill_tool",
             "user_slash_command",
+            "slash_command_pair",
             "subagent_start",
             "subagent_lifecycle_start",
             "subagent_stop",

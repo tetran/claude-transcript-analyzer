@@ -83,7 +83,7 @@ summary.py
 | `hooks/record_skill.py` | Skill ツール実行 / スラッシュコマンド入力を `usage.jsonl` に記録 |
 | `hooks/record_subagent.py` | Task / Agent ツール実行と SubagentStart/Stop を記録 |
 | `hooks/record_session.py` | セッション開始/終了, PreCompact, 通知などを記録 |
-| `hooks/record_assistant_usage.py` | Stop hook で transcript から `(model, 4 種 token, message_id)` を抽出して `assistant_usage` イベントを記録 (詳しい流れは `cost-calculation.md`) |
+| `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で transcript から `(model, 4 種 token, message_id)` を抽出して `assistant_usage` イベントを記録 (詳しい流れは `cost-calculation.md`) |
 | `hooks/verify_session.py` | Stop hook で transcript と usage.jsonl を突き合わせて整合性チェック |
 | `hooks/launch_dashboard.py` | ダッシュボードを fork-and-detach でべき等に起動 |
 | `analyzer/` | import 対象の共有ロジック (集計 / archive / rescan / OS seam)。各 `hooks/` `reports/` `scripts/` の leaf はここを import する薄い起動口 |
@@ -244,7 +244,7 @@ rm -rf "$TMP"
 }
 ```
 
-スラッシュコマンドは `event_type=user_slash_command` になり、`source=expansion` が付きます。`/clear` や `/help` のような **組み込みコマンドは記録しない** ロジックも `record_skill.py` の中で BUILTIN_COMMANDS リストとして弾かれています (`/exit /clear /help /compact /mcp /config /model /resume /context /skills /hooks /fast`)。
+スラッシュコマンドは `event_type=user_slash_command` になり、`source=expansion` が付きます (実際の起動では `UserPromptSubmit` も発火し、先に来た方がこの event を、後の方が件数に数えない `slash_command_pair` を記録します)。`/clear` や `/help` のような **組み込みコマンドは記録しない** ロジックも `record_skill.py` にあり、`analyzer/builtin_commands.py` の `BUILTIN_COMMANDS` にある名前を弾きます。`/code-review` のような同梱の Skill / Workflow は記録します。
 
 > 💡 サブエージェント (`Task` / `Agent` ツール) には専用の `hooks/record_subagent.py` があり、`SubagentStart` / `SubagentStop` のペアリングを通じて呼び出し単位で集計できるようになっています。アルゴリズムの解説は `docs/reference/subagent-invocation-pairing.md` にあります。
 
@@ -297,16 +297,16 @@ Total events: 625
      1  fail=  0 (-)  rails-restful-controllers
 
 === Subagents ===
-    50  fail=  0 (-)  avg= 112.1s  plan-reviewer
-    10  fail=  0 (-)  avg=      -  general-purpose
-     8  fail=  0 (-)  avg= 273.7s  Plan
-     4  fail=  0 (-)  avg=  63.4s  claude-code-guide
+    50  launch_fail=  0 (-)  avg= 112.1s  plan-reviewer
+    10  launch_fail=  0 (-)  avg=      -  general-purpose
+     8  launch_fail=  0 (-)  avg= 273.7s  Plan
+     4  launch_fail=  0 (-)  avg=  63.4s  claude-code-guide
 ```
 
 読み方:
 - **Sessions** — 61 セッションぶんの集計。`Permission prompts: 16` は許可ダイアログが出た回数なので、UX 摩擦の代理指標 (Issue #19 で `friction_signals` として整備された)
 - **Skills** — `skill_tool` (素の skill 起動) と `user_slash_command` (`/foo`) を統合した skill 利用ランキング。`fail=` は失敗回数
-- **Subagents** — Subagent 種別ごとの呼び出し回数と平均実行時間。`plan-reviewer` を 50 回・平均 112.1 秒も使ってるのが見て取れる
+- **Subagents** — Subagent 種別ごとの呼び出し回数と平均実行時間。`launch_fail=` は `PostToolUseFailure` が届いた回数で、主に起動の失敗。`plan-reviewer` を 50 回・平均 112.1 秒も使ってるのが見て取れる
 
 `reports/export_html.py` を使えば同じ集計を **スタンドアロン HTML ファイル** として書き出せます (CI で生成して slack に貼るような用途向け)。
 
@@ -327,7 +327,7 @@ Total events: 625
 - **append-only** — `analyzer/hot_append.py` がファイルロックを取って 1 行ずつ追記する。複数の Claude Code インスタンスが同時に書いても壊れない
 - **180 日 retention** — `scripts/archive_usage.py` が SessionStart 時にべき等で起動され、180 日超のイベントを月次 gzip に押し出す
 - **Archive は不変** — 一度 cold tier に入ったイベントは **書き換えない**。`reports/summary.py --include-archive` のように明示的に指定した場合のみ読まれる
-- **Rescan で過去分も再 append できる** — `scripts/rescan_transcripts.py` は `~/.claude/projects/` 配下の生 transcript を読み直し、`write_events_with_dedup()` 経由で重複除去の上で追記。`assistant_usage` イベントの遡及バックフィルや、hook 取りこぼしの補修に使う。Archive 済みイベントは `_structural_fingerprint()` 基準で除去されるため、何度叩いても hot tier へは影響しない (Issue #104 / v0.8.0)
+- **Rescan で過去分も再 append できる** — `scripts/rescan_transcripts.py` は `~/.claude/projects/` 配下の生 transcript を読み直し、`write_events_with_dedup()` 経由で重複除去の上で追記。`assistant_usage` イベントの遡及バックフィルや、hook 取りこぼしの補修に使う。live hook の記録や archive 済みイベントとは ID (`tool_use_id` / `prompt_id` / `message_id` など) で突き合わせるため、何度叩いても件数は増えない (Issue #150)
 
 詳しい契約は `docs/spec/archive-runtime.md`、設計判断は `docs/reference/storage.md`。
 

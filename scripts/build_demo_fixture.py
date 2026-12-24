@@ -67,11 +67,11 @@ SKILLS_LLM = [
 ]
 
 SLASH_COMMANDS = [
-    ("/insights", 46),
+    ("/code-review", 46),
     ("/usage-summary", 22),
     ("/usage-dashboard", 18),
     ("/codex-review", 14),  # dual-mode 検証
-    ("/security-review", 9),
+    ("/webapp-testing", 9),
     ("/skill-creator", 6),
 ]
 

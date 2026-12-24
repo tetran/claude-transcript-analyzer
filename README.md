@@ -48,7 +48,7 @@ macOS / Linux / Windows 共通で同じ手順。
 /claude-transcript-analyzer:usage-summary
 ```
 
-`~/.claude/transcript-analyzer/usage.jsonl`（hot tier・直近 180 日）に記録されたイベントを集計し、Skills・Subagents の使用回数 + 失敗率 + 所要時間平均、Sessions 統計をターミナルに表示する。
+`~/.claude/transcript-analyzer/usage.jsonl`（hot tier・直近 180 日）に記録されたイベントを集計し、Skills の使用回数 + 失敗率、Subagents の使用回数 + 起動失敗率 + 所要時間平均、Sessions 統計をターミナルに表示する。
 
 出力例：
 
@@ -65,13 +65,13 @@ Total events: 1346
    110  fail=  6 (5%)  frontend-design
     88  fail=  4 (5%)  codex-review
     72  fail=  4 (6%)  simplify
-    46  fail=  0 (-)   /insights
+    46  fail=  0 (-)   /code-review
    ...
 
 === Subagents ===
-   220  fail=  9 (4%)  avg=  4.6s  Explore
-    95  fail=  8 (8%)  avg= 12.0s  general-purpose
-    78  fail=  2 (3%)  avg=  7.7s  Plan
+   220  launch_fail=  9 (4%)  avg=  4.6s  Explore
+    95  launch_fail=  8 (8%)  avg= 12.0s  general-purpose
+    78  launch_fail=  2 (3%)  avg=  7.7s  Plan
    ...
 ```
 
@@ -127,7 +127,7 @@ cat ~/.claude/transcript-analyzer/server.json
 
 #### Quality — 実行品質と摩擦シグナル
 
-Subagent の所要時間 percentile (p50 / p90 / p99) + 失敗率の週次トレンド +
+Subagent の所要時間 percentile (p50 / p90 / p99) + 起動失敗率の週次トレンド +
 permission prompt の skill / subagent 別ランキング + Compact 発生密度ヒストグラム。
 `settings.json` の allowlist 整理 / タスク粒度の見直しのヒントとして使える。
 
@@ -144,7 +144,7 @@ description が弱くて LLM が「思いつけない」skill や、書いたま
 
 #### Sessions — セッション別コスト
 
-選択期間内の有効セッション（assistant_usage を 1 件以上持つもの）から最新 20 件のトークン消費・推計コスト・モデル構成を一覧。
+選択期間内の有効セッション（実モデルの応答を表す `assistant_usage` を 1 件以上持つもの。API を呼ばずに作られる `<synthetic>` は数えない）から最新 20 件のトークン消費・推計コスト・モデル構成を一覧。
 実測トークン × モデル別公開価格表の掛け算による参考値で、fable / opus / sonnet / haiku の混在比率も可視化する。
 右上の期間トグル (7d / 30d / 90d / 全期間) で Overview / Patterns と同じレンジに揃えて切り替えられる。
 `/usage-summary --include-cost` との組み合わせで全期間ランキングと最新セッション詳細を横断確認できる。

@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from analyzer.session import count_sessions, started_session_ids
+from analyzer.slash_command import resolve_slash_commands
 from analyzer.subagent import (
     _bucket_events,
     _build_invocations,
@@ -103,7 +105,7 @@ def _filter_events_by_period(
         starts_sorted = sorted(starts_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
         lifecycle_sorted = sorted(lifecycle_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
         stops_sorted = sorted(stops_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
-        invocations = _build_invocations(starts_sorted, lifecycle_sorted)
+        invocations = _build_invocations(starts_sorted, lifecycle_sorted, stops_sorted)
         for inv, paired_stop in _pair_invocations_with_stops(invocations, stops_sorted):
             members: list[int] = []
             for source_ev in (inv.get("start"), inv.get("lifecycle")):
@@ -200,7 +202,7 @@ def load_events() -> list[dict]:
             events.append(json.loads(line))
         except json.JSONDecodeError:
             continue
-    return events
+    return resolve_slash_commands(events)
 
 
 def aggregate_skills(events: list[dict], top_n: int = TOP_N) -> list[dict]:
@@ -466,9 +468,8 @@ def aggregate_permission_breakdowns(events: list[dict], top_n: int = TOP_N) -> d
     user_slash_command は対象外 (Issue 本文「`skill_tool` / `subagent_start`」明記;
     slash command はモデル発話の prefix で tool 実行を伴わず permission の起因に
     ならない)。subagent invocation の interval 解釈は
-    `subagent_metrics.usage_invocation_intervals()` に委譲する (paired stop の
-    duration_ms を fallback に使うことで lifecycle-only invocation の interval
-    縮退を防ぐ)。
+    `subagent_metrics.usage_invocation_intervals()` に委譲する (開始から stop までを
+    interval とすることで、非同期起動や lifecycle-only invocation の縮退を防ぐ)。
 
     sort: prompt_count 降順 → 同点は name 昇順。`prompt_count == 0` は出力から除外
     (top-N は prompt_count 降順で切る慣習)。`permission_rate > 1.0` は normal な
@@ -492,9 +493,8 @@ def aggregate_permission_breakdowns(events: list[dict], top_n: int = TOP_N) -> d
             notif_by_session.setdefault(session, []).append(ev)
 
     # subagent invocation は usage_invocation_intervals で dedup 済み 1 invocation 1 interval を取る。
-    # paired stop の duration_ms を fallback に使うため lifecycle-only invocation
-    # (`record_subagent.py` は subagent_lifecycle_start に duration_ms を書かない)
-    # でも interval が point に縮退せず長時間 invocation 中の permission を拾える。
+    # 開始から stop までを interval とするので、duration_ms を持たない非同期起動や
+    # lifecycle-only invocation でも point に縮退せず、長時間 invocation 中の permission を拾える。
     subagent_intervals_by_session: dict[str, list[tuple[float, float, dict]]] = {}
     for start_ts, end_ts, ev in usage_invocation_intervals(events):
         session = ev.get("session_id", "")
@@ -868,7 +868,7 @@ def aggregate_compact_density(events: list[dict], top_n: int = TOP_N) -> dict:
       `{"histogram": {"0": int, "1": int, "2": int, "3+": int},
         "worst_sessions": [{"session_id": str, "count": int, "project": str}]}`
     """
-    session_pool: set[str] = set()
+    session_pool = started_session_ids(events)
     compact_count_by_session: Counter = Counter()
     last_project_by_session: dict[str, str] = {}
     for ev in events:
@@ -876,9 +876,7 @@ def aggregate_compact_density(events: list[dict], top_n: int = TOP_N) -> dict:
         session = ev.get("session_id", "")
         if not session:
             continue
-        if et == "session_start":
-            session_pool.add(session)
-        elif et == "compact_start":
+        if et == "compact_start":
             compact_count_by_session[session] += 1
             project = ev.get("project", "")
             last_project_by_session[session] = project
@@ -909,26 +907,24 @@ def aggregate_compact_density(events: list[dict], top_n: int = TOP_N) -> dict:
     return {"histogram": histogram, "worst_sessions": worst_sessions}
 
 
-def aggregate_session_stats(events: list[dict]) -> dict:
-    total_sessions = 0
-    resume_count = 0
+def aggregate_session_stats(
+    events: list[dict],
+    *,
+    period_events: Optional[list[dict]] = None,
+) -> dict:
+    """session 数と摩擦イベントの件数を返す。引数の使い分けは `count_sessions` と同じ。"""
+    if period_events is None:
+        period_events = events
     compact_count = 0
     permission_prompt_count = 0
-    for ev in events:
+    for ev in period_events:
         et = ev.get("event_type")
-        if et == "session_start":
-            total_sessions += 1
-            if ev.get("source") == "resume":
-                resume_count += 1
-        elif et == "compact_start":
+        if et == "compact_start":
             compact_count += 1
         elif et == "notification" and ev.get("notification_type") in _PERMISSION_NOTIFICATION_TYPES:
             permission_prompt_count += 1
-    resume_rate = (resume_count / total_sessions) if total_sessions else 0.0
     return {
-        "total_sessions": total_sessions,
-        "resume_count": resume_count,
-        "resume_rate": resume_rate,
+        **count_sessions(events, period_events),
         "compact_count": compact_count,
         "permission_prompt_count": permission_prompt_count,
     }

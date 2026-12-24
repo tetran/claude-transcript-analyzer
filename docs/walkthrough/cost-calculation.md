@@ -23,7 +23,7 @@
 
     [Claude Code transcript]                     ← 観測源 (message.usage)
          │
-         │  Stop hook → hooks/record_assistant_usage.py
+         │  Stop / SessionEnd hook → hooks/record_assistant_usage.py
          ▼
     [usage.jsonl: assistant_usage event]         ← (1) 収集 / メッセージ単位で永続化
          │
@@ -58,8 +58,8 @@ hooks/record_assistant_usage.py
 
 | ファイル | 役割 |
 |---|---|
-| `hooks/record_assistant_usage.py` | Stop hook で main / per-subagent transcript から `(model, tokens, message_id)` を抽出して `assistant_usage` イベントとして追加。`(session_id, message_id)` で重複は先勝ち |
-| `analyzer/cost.py` | 価格表 (`MODEL_PRICING`) + 1 件 cost (`calculate_message_cost`) + session cost (`calculate_session_cost`) + session 行を組み立て (`aggregate_session_breakdown`)。|
+| `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で main / per-subagent transcript から `(model, tokens, message_id)` を抽出して `assistant_usage` イベントとして追加。`(session_id, message_id)` で重複は先勝ち |
+| `analyzer/cost.py` | 価格表 (`MODEL_PRICING` / `LONG_PROMPT_PRICING` / `FAST_MODE_PRICING`) + 1 件 cost (`calculate_message_cost` / `calculate_event_cost`) + session cost (`calculate_session_cost`) + session 行を組み立て (`aggregate_session_breakdown`)。|
 | `dashboard/server.py` | `build_dashboard_data` から `aggregate_session_breakdown` を呼んで `/api/data` の `session_breakdown` 配列を返す |
 
 価格表は **ソースコード直書き / per-1M-token USD** で、`analyzer/cost.py` の docstring に出典 URL と取得日時を記録。改定時はそこを書き換えるだけで OK。
@@ -129,8 +129,10 @@ for line in open('docs/walkthrough/fixtures/cost-sample.jsonl'):
 
 - `model` — assistant message を生成したモデル ID。**`/model` 切替があれば session 内でも値が変わる**のでメッセージ単位で記録する必要がある
 - `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_creation_tokens` — Anthropic の課金 4 軸。transcript 上は `cache_read_input_tokens` / `cache_creation_input_tokens` だが、hookでは `_input_tokens` サフィックスを `_tokens` に統一して保存している (`docs/spec/usage-jsonl-events.md` § assistant_usage の対応表)
-- `message_id` — `(session_id, message_id)` のペアで重複は先勝ちで保存。rescan 二重実行 / hook 再発火 / main + subagent 二重観測でも 1 件に集約する冪等性保証のためのキー
+- `cache_creation_1h_tokens` — `cache_creation_tokens` (5m + 1h の合計) のうち 1h TTL 分。上の例は、この field の導入前 (Issue #139 より前) に記録されたイベントなので持っていない
+- `message_id` — `(session_id, message_id)` のペア (rescan は `message_id`) で重複は先勝ちで保存。rescan 二重実行 / hook 再発火 / main + subagent 二重観測でも 1 件に集約する冪等性保証のためのキー
 - `service_tier` — `priority` / `standard` 等の値をそのまま使用。欠損時は `null`。Sessions ページの `service_tier_breakdown` の入力
+- `speed` — `standard` / `fast`。`fast` なら fast mode の単価を使う。上の例は、この field の導入前 (Issue #151 より前) に記録されたイベントなので持っていない
 - `source` — `"main"` (メイン session transcript) / `"subagent"` (`<session>/subagents/agent-*.jsonl`) の 2 値。Issue #93 の `subagent_type == ""` フィルタを通った type あり呼び出しのみ subagent 経路に入る。
 
 スキーマの正本は `docs/spec/usage-jsonl-events.md` の `assistant_usage` 節にあります。
@@ -141,7 +143,7 @@ for line in open('docs/walkthrough/fixtures/cost-sample.jsonl'):
 
 ## 第 2 章: 1 message のコスト計算 💴
 
-`analyzer.cost.calculate_message_cost(model, in, out, cr, cc)` は副作用なしの関数です。第 1 章で見た 1 件目 (opus-4-7, in=6 / out=325 / cr=0 / cc=34998) を流し込んでみます。
+`analyzer.cost.calculate_message_cost(model, in, out, cr, cc, cc_1h=0, speed=None)` は副作用なしの関数です。第 1 章で見た 1 件目 (opus-4-7, in=6 / out=325 / cr=0 / cc=34998) を流し込んでみます。
 
 ```bash
 python3 -c "
@@ -166,6 +168,8 @@ breakdown:
   cache_create 34998 * $6.25 /1M = 0.218738
 ```
 
+`cc_1h` を省略すると、cache write は全量 5m 単価で計算されます。`speed` を省略すると standard の単価です。
+
 数式の本体はこの 1 行に集約されます (`analyzer.cost.calculate_message_cost`):
 
 ```python
@@ -173,7 +177,8 @@ cost = (
     (input_tokens         / 1_000_000) * p.input
   + (output_tokens        / 1_000_000) * p.output
   + (cache_read_tokens    / 1_000_000) * p.cache_read
-  + (cache_creation_tokens / 1_000_000) * p.cache_creation
+  + ((cache_creation_tokens - cache_creation_1h_tokens) / 1_000_000) * p.cache_creation
+  + (cache_creation_1h_tokens / 1_000_000) * p.cache_creation_1h
 )
 return round(cost, 4)
 ```
@@ -188,11 +193,14 @@ return round(cost, 4)
 
 ## 第 3 章: 価格表マッチングと未知モデルフォールバック 🎯
 
-価格表は `analyzer.cost.MODEL_PRICING` に Python dict で持っていて、key は **公式モデルID** を元にしています。`_get_pricing(model)` は次の 3 段階で rate を返します:
+価格表は `analyzer.cost.MODEL_PRICING` に Python dict で持っていて、key は **公式モデルID** を元にしています。モデル ID から key を決めるのは `_resolve_pricing_key(model)` です。`claude-fable-5[1m]` のような `[...]` は取り除いてから、次の順に探します:
 
-1. **完全一致**: `MODEL_PRICING[model]` がそのまま hit
+1. **完全一致**: `MODEL_PRICING` に同じ key があればそれを使う
 2. **token-boundary prefix match (longest wins) で判定**: `claude-haiku-4-5-20251001` のような date-suffix 付き ID は `claude-haiku-4-5-` プレフィックスで hit。`claude-opus-4` と `claude-opus-4-5` の両方が `startswith` で当たるケースは **長い方** が勝つ
-3. **Sonnet fallback**: どれも hit しなければ `claude-sonnet-4-6` として扱う。
+
+どちらにも当たらなければ `None` を返します。
+
+その key で rate を選ぶのが `_get_pricing(model, prompt_tokens=0, speed=None)` です。key が `None` なら **Sonnet fallback** で `claude-sonnet-4-6` の rate を返します。`prompt_tokens` と `speed` は、このあとの「同じモデルでも単価が変わる 2 つの条件」の判定に使います。省略すると `MODEL_PRICING` の rate になります。
 
 実際に呼んでみます。
 
@@ -222,30 +230,54 @@ claude-future-model-99            input=$ 3.00  output=$ 15.00  cache_read=$0.30
 
 読み方:
 
-- `claude-opus-4` ($15) と `claude-opus-4-5` ($5) は **3 倍違う**。longest-match を取り違えると致命的なので、`_get_pricing` は `model.startswith(p + "-")` (= 末尾 `-` 付き) で token-boundary 比較してから `max(matches, key=len)` で勝者を選ぶ
+- `claude-opus-4` ($15) と `claude-opus-4-5` ($5) は **3 倍違う**。longest-match を取り違えると致命的なので、`_resolve_pricing_key` は `model.startswith(p + "-")` (= 末尾 `-` 付き) で token-boundary 比較してから `max(matches, key=len)` で勝者を選ぶ
 - `claude-future-model-99` のような未知 model は Sonnet 4.6 の rate にフォールバックします。新 model 登場で UI が空になったり例外で落ちたりしないための **silent な安全側設計**
 
-> ⚠️ 価格は 2026-05-06 に Anthropic 公式 docs (`https://platform.claude.com/docs/en/about-claude/pricing`) から目視で pin した値です。改定時は `analyzer/cost.py` の `MODEL_PRICING` dict と docstring の対応表の更新が必要です。
+### 同じモデルでも単価が変わる 2 つの条件
+
+単価はモデル名だけでは決まりません。どちらも **メッセージごとに** 判定します。
+
+- **長い prompt**: Haiku 5.5 は prompt (input + cache read + cache write) が 100,000 token を超えると、output を含む全単価が `LONG_PROMPT_PRICING` の値になる。ちょうど 100,000 は安い方
+- **fast mode**: `speed` が `"fast"` なら `FAST_MODE_PRICING` の値になる。cache の倍率は fast の input 単価に掛かる。この表に無いモデルは、`"fast"` が記録されていても standard の単価で計算する
+
+```bash
+python3 -c "
+from analyzer.cost import calculate_message_cost
+def show(label, *args, **kwargs):
+    print(f'{label:34s} \${calculate_message_cost(*args, **kwargs):.4f}')
+# in / out / cache_read / cache_creation
+show('haiku-5-5 prompt=100,000', 'claude-haiku-5-5', 10_000, 2_000, 80_000, 10_000)
+show('haiku-5-5 prompt=100,001', 'claude-haiku-5-5', 10_001, 2_000, 80_000, 10_000)
+show('opus-5-6 standard', 'claude-opus-5-6', 10_000, 2_000, 80_000, 10_000)
+show('opus-5-6 fast', 'claude-opus-5-6', 10_000, 2_000, 80_000, 10_000, speed='fast')
+show('opus-4-8 standard', 'claude-opus-4-8', 10_000, 2_000, 80_000, 10_000)
+show('opus-4-8 fast (表に無い)', 'claude-opus-4-8', 10_000, 2_000, 80_000, 10_000, speed='fast')"
+```
+
+```output
+haiku-5-5 prompt=100,000           $0.0040
+haiku-5-5 prompt=100,001           $0.0203
+opus-5-6 standard                  $0.1460
+opus-5-6 fast                      $0.2920
+opus-4-8 standard                  $0.2025
+opus-4-8 fast (表に無い)               $0.2025
+```
+
+> ⚠️ 価格は Anthropic 公式 docs (`https://platform.claude.com/docs/en/about-claude/pricing`) から目視で pin した値です (最終確認 2026-12-24)。fast mode の単価は `https://platform.claude.com/docs/en/build-with-claude/fast-mode` でも確認しています。改定時は `analyzer/cost.py` の 3 つの価格表と docstring の対応表の更新が必要です。
 
 ---
 
 ## 第 4 章: session 単位の合算と `/model` 切替の節約効果 📐
 
-`analyzer.cost.calculate_session_cost(events)` はイベントリストを `assistant_usage` だけに絞り込み、`calculate_message_cost` をイベントごとに適用して reduce 合算します。
+`analyzer.cost.calculate_session_cost(events)` はイベントリストを実モデルの `assistant_usage` だけに絞り込み、`calculate_event_cost` (event の field を取り出して `calculate_message_cost` に渡す関数) をイベントごとに適用して reduce 合算します。
 
 ```python
 def calculate_session_cost(events_for_session):
     total = 0.0
     for ev in events_for_session:
-        if ev.get("event_type") != "assistant_usage":
+        if not is_model_usage(ev):
             continue
-        total += calculate_message_cost(
-            ev.get("model", ""),
-            int(ev.get("input_tokens") or 0),
-            int(ev.get("output_tokens") or 0),
-            int(ev.get("cache_read_tokens") or 0),
-            int(ev.get("cache_creation_tokens") or 0),
-        )
+        total += calculate_event_cost(ev)
     return round(total, 4)
 ```
 
@@ -290,7 +322,7 @@ demo session  cost: $0.1721  (2 assistant messages)
 1. session ごとに events をグループ化
 2. `session_start` 不在の session は drop
 3. `assistant_usage` を全件走査して `models` (モデル別 message 数) / 4 軸 token 累計 / `service_tier_breakdown` を作る
-4. 同じループでメッセージごとのコストを `calculate_message_cost` で算出して `cost_total` に積む
+4. 同じループでメッセージごとのコストを `calculate_event_cost` で算出して `cost_total` に積む
 5. `skill_count` (`skill_tool` + `user_slash_command`) と `subagent_count` (`session_subagent_counts`) を足して `rows` に
 6. `started_at` 降順でソートし、先頭 `TOP_N_SESSIONS = 20` 件を返す
 
@@ -370,9 +402,11 @@ print(json.dumps(rows, ensure_ascii=False, indent=2))"
 
 ## 第 6 章: 既知の制限 ⚠️
 
-コストは **実測 token × 価格表掛け算による参考値** で、3 つの既知の under/over-estimate ポイントがあります (`analyzer/cost.py` module docstring に列挙)。
+コストは **実測 token × 価格表掛け算による参考値** で、5 つの既知の under/over-estimate ポイントがあります (`analyzer/cost.py` module docstring に列挙)。
 
-- **5-minute cache write のみ採用**: Anthropic は 5m / 1h で cache write 単価が違う (5m: 1.25x base、1h: 2x base)。transcript の `cache_creation_input_tokens` には TTL の区別が無いので default の 5m を採用。1h cache を多用するワークロードでは under-estimate になる
+- **TTL 内訳の無いイベントは 5m 単価**: Anthropic は 5m / 1h で cache write 単価が違う (5m: 1.25x base、1h: 2x base)。`cache_creation_1h_tokens` があれば 1h 分を 1h 単価で計算するが、導入前に記録されたイベントや内訳の無い transcript では TTL を判別できないので、全量を 5m 単価とする。1h cache を使っていた期間は under-estimate になる
+- **`speed` の無いイベントは standard 単価**: 導入前に記録されたイベントは fast mode だったか判別できない。fast mode を使っていた期間は under-estimate になる
+- **Microsoft Foundry の fast mode は未対応**: `speed` ではなく `-fast` で終わる model ID で指定するため、`speed` に `"fast"` が無ければ元のモデルの standard 単価になる
 - **`inference_geo` の 1.1x multiplier 未適用**: data-residency 機能 (US-only routing) 使用時は +10% 課金されるが、デフォルトは global routing なので大半は影響なし。`assistant_usage.inference_geo` には raw 値が記録されているので、将来 issue で乗算するときの土台はある
 - **価格改定で過去値も動く**: 価格表は `analyzer.cost.MODEL_PRICING` でコード直書き。**DB / event log に snapshot しない方針** なので、Anthropic が値下げ・値上げすると過去レポートの数字も自動で動く (= 監査用途には不適、あくまで参考値)
 

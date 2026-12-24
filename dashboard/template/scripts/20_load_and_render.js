@@ -53,9 +53,9 @@
       s: 'ディレクトリ単位', cls: 'c-peach',
       helpTtl: 'プロジェクト数', helpBody: '利用が観測されたプロジェクト（cwd 単位）。同じディレクトリ配下のセッションは同一プロジェクトとして集計。' },
     { id: 'kpi-sess', k: 'sessions', v: ss.total_sessions || 0, cls: 'c-peri',
-      helpTtl: 'セッション数', helpBody: 'SessionStart hook で観測された Claude Code セッションの開始回数。同じ session_id の startup と resume は別セッションとして数える。' },
+      helpTtl: 'セッション数', helpBody: 'SessionStart hook で開始を観測した session の数。同じ <code>session_id</code> は 1 件と数え、Resume や Compact では増えない。開始が集計期間より前でも、期間内に終了と <code>&lt;synthetic&gt;</code> (API を呼ばずに作られた message) 以外の記録があれば含める。' },
     { id: 'kpi-resume', k: 'resume rate', v: ss.total_sessions ? Math.round((ss.resume_rate||0)*100)+'%' : '--', sm: true, cls: 'c-mute',
-      helpTtl: 'Resume 率', helpBody: 'セッション開始のうち <code>--resume</code> での再開（source="resume"）が占める割合。新規 startup と区別される。' },
+      helpTtl: 'Resume 率', helpBody: '集計期間内に 1 回以上 Resume された session の割合（SessionStart hook の <code>source="resume"</code>）。同じ session を何度 Resume しても 1 件と数える。分母は sessions の件数。' },
     { id: 'kpi-compact', k: 'compactions', v: ss.compact_count || 0, sm: true, cls: 'c-mute',
       helpTtl: 'Compact 数', helpBody: 'コンテキスト自動圧縮（PreCompact hook）の発生回数。auto / manual の両方を合算。' },
     { id: 'kpi-perm', k: 'permission gate', v: ss.permission_prompt_count || 0, sm: true,
@@ -100,7 +100,7 @@
       }
       const pct = max ? (it.count/max*100) : 0;
       const meta = [];
-      if (it.failure_count > 0) meta.push('<span class="fail">FAIL ' + it.failure_count + ' (' + Math.round((it.failure_rate||0)*100) + '%)</span>');
+      if (it.failure_count > 0) meta.push('<span class="fail">' + (kind === 'subagent' ? 'LAUNCH FAIL ' : 'FAIL ') + it.failure_count + ' (' + Math.round((it.failure_rate||0)*100) + '%)</span>');
       if (it.avg_duration_ms != null) meta.push('avg ' + (it.avg_duration_ms>=1000? (it.avg_duration_ms/1000).toFixed(1)+'s':Math.round(it.avg_duration_ms)+'ms'));
       const metaHtml = meta.length ? '<div class="meta">' + meta.join(' · ') + '</div>' : '';
       // data-tip="rank" で行全体（gauge-bar / 名前 / meta 含む）を hover 対象にする

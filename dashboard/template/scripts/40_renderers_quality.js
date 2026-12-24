@@ -100,7 +100,7 @@
 
     const palette = ['#FF6E70','#FFC97A','#6FE3C8','#9AB3FF','#D6A6FF'];
     let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg"' +
-      ' role="img" aria-label="Subagent 失敗率 週次トレンド (top ' + top.length + ')">';
+      ' role="img" aria-label="Subagent 起動失敗率 週次トレンド (top ' + top.length + ')">';
     for (const [r, lbl] of [[0, '0%'], [0.5, '50%'], [1.0, '100%']]) {
       const y = yOf(r);
       svg += '<line class="grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y + '" y2="' + y + '"/>';

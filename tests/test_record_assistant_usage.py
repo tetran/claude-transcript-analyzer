@@ -7,14 +7,18 @@
 - Issue #93 で確定した `subagent_type == ""` filter rule (orphan invocation 除外)
 - `(session_id, message_id)` first-wins dedup (再発火 / 二重観測 idempotent)
 - model 切替の per-message 記録
-- service_tier / inference_geo の passthrough
+- service_tier / inference_geo / speed の passthrough
 - naive timestamp / 欠損 message_id の silent skip
 """
 import json
+import subprocess
 import sys
+import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -46,11 +50,13 @@ def _assistant_record(msg_id: str, ts: str, *,
                       input_tokens: int = 100, output_tokens: int = 50,
                       cache_read_input_tokens: int = 0,
                       cache_creation_input_tokens: int = 0,
+                      cache_creation: dict | None = None,
                       service_tier: str | None = "<unset>",
-                      inference_geo: str | None = "<unset>"):
+                      inference_geo: str | None = "<unset>",
+                      speed="<unset>"):
     """assistant role transcript record factory.
 
-    `service_tier="<unset>"` / `inference_geo="<unset>"` で field 自体を省略する
+    `service_tier` / `inference_geo` / `speed` は `"<unset>"` で field 自体を省略する
     sentinel。`None` を渡すと `null` として実 transcript の null 値を表現できる。
     """
     usage: dict = {
@@ -59,10 +65,14 @@ def _assistant_record(msg_id: str, ts: str, *,
         "cache_read_input_tokens": cache_read_input_tokens,
         "cache_creation_input_tokens": cache_creation_input_tokens,
     }
+    if cache_creation is not None:
+        usage["cache_creation"] = cache_creation
     if service_tier != "<unset>":
         usage["service_tier"] = service_tier
     if inference_geo != "<unset>":
         usage["inference_geo"] = inference_geo
+    if speed != "<unset>":
+        usage["speed"] = speed
     return {
         "timestamp": ts,
         "message": {
@@ -141,6 +151,15 @@ class TestStopHookEmitsAssistantUsage(_BaseFixture):
         self.assertEqual(ev["output_tokens"], 567)
         self.assertEqual(ev["cache_read_tokens"], 89)
         self.assertEqual(ev["cache_creation_tokens"], 10)
+
+    def test_synthetic_message_recorded_as_is(self):
+        """`<synthetic>` は記録し、集計側で除く (Issue #149)"""
+        _write_jsonl(self.transcript, [
+            _assistant_record("syn_1", "2026-05-01T10:00:01.000Z", model="<synthetic>",
+                              input_tokens=0, output_tokens=0),
+        ])
+        self.run_hook(self.make_payload())
+        self.assertEqual([ev["model"] for ev in self.assistant_usage_events()], ["<synthetic>"])
 
     def test_user_records_ignored(self):
         _write_jsonl(self.transcript, [
@@ -235,6 +254,173 @@ class TestSubagentTypeFilterRule(_BaseFixture):
         self.assertEqual(self.assistant_usage_events(), [])
 
 
+class TestAgentIdsKnownWithoutStop(_BaseFixture):
+    """Issue #141: SubagentStop が届かない / まだ届いていない subagent の usage を取りこぼさない。"""
+
+    AGENT = "ad0bcda7e68431379"
+
+    def setUp(self):
+        super().setUp()
+        _write_jsonl(self.transcript, [_user_record("2026-05-01T10:00:00.000Z")])
+        self.agent_transcript = (
+            self.transcript.with_suffix("") / "subagents" / f"agent-{self.AGENT}.jsonl"
+        )
+        _write_jsonl(self.agent_transcript,
+                     [_assistant_record("msg_1", "2026-05-01T10:01:00.000Z")])
+
+    def _record_event(self, event_type, agent_type, session_id="s1"):
+        _write_jsonl(self.usage_file, [{
+            "event_type": event_type, "session_id": session_id, "subagent_id": self.AGENT,
+            "subagent_type": agent_type, "timestamp": "2026-05-01T10:01:30+00:00",
+        }])
+
+    def _message_ids(self):
+        return [e["message_id"] for e in self.assistant_usage_events()]
+
+    def test_web_fetch_known_only_from_post_tool_use(self):
+        self._record_event("subagent_start", "web-fetch")
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["msg_1"])
+
+    def test_running_subagent_known_only_from_subagent_start(self):
+        self._record_event("subagent_lifecycle_start", "Explore")
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["msg_1"])
+
+    def test_untyped_agent_is_still_excluded(self):
+        for event_type in ("subagent_start", "subagent_lifecycle_start", "subagent_stop"):
+            with self.subTest(event_type=event_type):
+                self._record_event(event_type, "")
+                self.run_hook(self.make_payload())
+                self.assertEqual(self._message_ids(), [])
+
+    def test_agent_of_another_session_is_excluded(self):
+        self._record_event("subagent_start", "Explore", session_id="other")
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), [])
+
+    def test_messages_written_after_stop_are_recorded_at_session_end(self):
+        self._record_event("subagent_start", "Explore")
+        self.run_hook(self.make_payload())
+        with self.agent_transcript.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(_assistant_record("msg_2", "2026-05-01T10:05:00.000Z")) + "\n")
+        self.run_hook({**self.make_payload(), "hook_event_name": "SessionEnd", "reason": "other"})
+        self.assertEqual(self._message_ids(), ["msg_1", "msg_2"])
+
+
+class TestTranscriptBeingWritten(_BaseFixture):
+    """Issue #141: 末尾が書きかけでも、書き終わった message は記録し、残りは次回に拾う。"""
+
+    def test_truncated_last_line(self):
+        done = json.dumps(_assistant_record("m1", "2026-05-01T10:00:00.000Z")).encode()
+        record = _assistant_record("m2", "2026-05-01T10:00:01.000Z")
+        record["message"]["content"] = [{"type": "text", "text": "あ"}]
+        last = json.dumps(record, ensure_ascii=False).encode()
+        inside_character = last.index("あ".encode()) + 1
+        for cut in (10, inside_character):
+            with self.subTest(cut=cut):
+                self.usage_file.unlink(missing_ok=True)
+                self.transcript.write_bytes(done + b"\n" + last[:cut])
+                self.run_hook(self.make_payload())
+                self.assertEqual([e["message_id"] for e in self.assistant_usage_events()], ["m1"])
+                self.transcript.write_bytes(done + b"\n" + last + b"\n")
+                self.run_hook(self.make_payload())
+                self.assertEqual(
+                    [e["message_id"] for e in self.assistant_usage_events()], ["m1", "m2"])
+
+
+class TestConcurrentHooks(_BaseFixture):
+    """Stop と SessionEnd が重なっても、同じ message は 1 件だけ記録する。"""
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"USAGE_JSONL_LOCK": str(self.tmpdir / "usage.lock")})
+        env.start()
+        self.addCleanup(env.stop)
+        _write_jsonl(self.usage_file, [{"event_type": "session_start", "session_id": "s1"}])
+        _write_jsonl(self.transcript, [
+            _assistant_record(f"m{i}", f"2026-05-01T10:00:0{i}.000Z") for i in range(5)
+        ])
+
+    def _call_before_reading_transcript(self, action):
+        """既存の記録を読み終えてから追記するまでの間に action を挟む。"""
+        from analyzer.rescan import assistant_usage
+        extract = assistant_usage._extract_assistant_usage
+
+        def act_then_extract(*args, **kwargs):
+            action()
+            return extract(*args, **kwargs)
+
+        return mock.patch.object(assistant_usage, "_extract_assistant_usage", act_then_extract)
+
+    def _message_ids(self):
+        return sorted(e["message_id"] for e in self.assistant_usage_events())
+
+    def test_overlapping_hooks_record_each_message_once(self):
+        # 両者が既存の記録を読み終えるまで、どちらも追記に進めない
+        both_have_read = threading.Barrier(2, timeout=30)
+        errors = []
+
+        def run(event_name):
+            try:
+                self.run_hook({**self.make_payload(), "hook_event_name": event_name})
+            except Exception as e:  # pylint: disable=broad-except
+                errors.append(e)
+
+        with self._call_before_reading_transcript(both_have_read.wait):
+            hooks = [threading.Thread(target=run, args=(name,)) for name in ("Stop", "SessionEnd")]
+            for hook in hooks:
+                hook.start()
+            for hook in hooks:
+                hook.join(timeout=60)
+        self.assertEqual(errors, [])
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+    def test_file_replaced_by_archive_before_append(self):
+        # archive は os.replace で差し替えるので、読み終えた位置は新しい file では意味を持たない
+        def record_then_archive():
+            padding = {"event_type": "session_start", "session_id": "x" * 500}
+            replacement = self.tmpdir / "usage.tmp"
+            _write_jsonl(replacement, [
+                {"event_type": "assistant_usage", "session_id": "s1", "message_id": "m0"},
+                padding,
+            ])
+            os.replace(replacement, self.usage_file)
+
+        with self._call_before_reading_transcript(record_then_archive):
+            self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+    def test_line_completed_after_first_read(self):
+        # 他の hook の追記を途中まで読んだ場合、その行は lock の中で読み直す
+        line = json.dumps({"event_type": "assistant_usage", "session_id": "s1", "message_id": "m0"})
+        with self.usage_file.open("a", encoding="utf-8") as f:
+            f.write(line[:20])
+
+        def finish_line():
+            with self.usage_file.open("a", encoding="utf-8") as f:
+                f.write(line[20:] + "\n")
+
+        with self._call_before_reading_transcript(finish_line):
+            self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+
+class TestUnreadableUsageLog(_BaseFixture):
+    def test_nothing_is_recorded_and_the_stop_hook_stays_silent(self):
+        # directory は、どの OS でも読み取りが OSError (FileNotFoundError 以外) になる
+        self.usage_file.unlink(missing_ok=True)
+        self.usage_file.mkdir()
+        _write_jsonl(self.transcript, [_assistant_record("m1", "2026-05-01T10:00:00.000Z")])
+        hook = Path(__file__).resolve().parents[1] / "hooks" / "record_assistant_usage.py"
+        result = subprocess.run(
+            [sys.executable, str(hook)], input=json.dumps(self.make_payload()),
+            capture_output=True, text=True,
+            env={**os.environ, "USAGE_JSONL": str(self.usage_file)},
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+
 class TestDedupByMessageId(_BaseFixture):
     def test_double_invocation_no_duplicate(self):
         _write_jsonl(self.transcript, [
@@ -275,6 +461,83 @@ class TestModelSwitchInSession(_BaseFixture):
             [e["model"] for e in au],
             ["claude-opus-4-7", "claude-haiku-4-5", "claude-haiku-4-5"],
         )
+
+
+class TestCacheCreation1hCaptured(_BaseFixture):
+    """Issue #139: cache write の TTL 内訳 (1h 分) を記録する。"""
+
+    def _record_one(self, **kwargs):
+        _write_jsonl(self.transcript, [
+            _assistant_record("m1", "2026-05-01T10:00:00.000Z",
+                              cache_creation_input_tokens=1000, **kwargs),
+        ])
+        self.run_hook(self.make_payload())
+        return self.assistant_usage_events()[0]
+
+    def test_1h_tokens_recorded_as_subset_of_total(self):
+        ev = self._record_one(cache_creation={
+            "ephemeral_5m_input_tokens": 300, "ephemeral_1h_input_tokens": 700,
+        })
+        self.assertEqual(ev["cache_creation_tokens"], 1000)
+        self.assertEqual(ev["cache_creation_1h_tokens"], 700)
+
+    def test_observed_zero_is_distinct_from_missing_breakdown(self):
+        ev = self._record_one(cache_creation={
+            "ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 0,
+        })
+        self.assertEqual(ev["cache_creation_1h_tokens"], 0)
+
+    def test_missing_breakdown_recorded_as_null(self):
+        ev = self._record_one()
+        self.assertEqual(ev["cache_creation_tokens"], 1000)
+        self.assertIsNone(ev["cache_creation_1h_tokens"])
+
+    def test_malformed_breakdown_recorded_as_null(self):
+        ev = self._record_one(cache_creation="unexpected")
+        self.assertIsNone(ev["cache_creation_1h_tokens"])
+
+    def test_non_numeric_1h_tokens_do_not_stop_other_messages(self):
+        for broken in ("abc", "700", [700], {"tokens": 700}, True, float("nan"), float("inf")):
+            with self.subTest(broken=broken):
+                self.usage_file.unlink(missing_ok=True)
+                _write_jsonl(self.transcript, [
+                    _assistant_record("m_broken", "2026-05-01T10:00:00.000Z",
+                                      cache_creation={"ephemeral_1h_input_tokens": broken}),
+                    _assistant_record("m_ok", "2026-05-01T10:00:01.000Z",
+                                      cache_creation={"ephemeral_1h_input_tokens": 700}),
+                ])
+                self.run_hook(self.make_payload())
+                self.assertEqual(
+                    {e["message_id"]: e["cache_creation_1h_tokens"]
+                     for e in self.assistant_usage_events()},
+                    {"m_broken": None, "m_ok": 700},
+                )
+
+
+class TestSpeedCaptured(_BaseFixture):
+    """Issue #151: fast mode の単価を選ぶため `usage.speed` を記録する。"""
+
+    def _recorded_speeds(self, *speeds):
+        self.usage_file.unlink(missing_ok=True)
+        _write_jsonl(self.transcript, [
+            _assistant_record(f"m{i}", f"2026-05-01T10:00:0{i}.000Z", speed=speed)
+            for i, speed in enumerate(speeds)
+        ])
+        self.run_hook(self.make_payload())
+        return [ev["speed"] for ev in self.assistant_usage_events()]
+
+    def test_string_values_recorded_as_is(self):
+        # 未知の値も、後から単価を割り当てられるようにそのまま残す
+        self.assertEqual(
+            self._recorded_speeds("standard", "fast", "turbo"), ["standard", "fast", "turbo"])
+
+    def test_missing_or_null_recorded_as_null(self):
+        self.assertEqual(self._recorded_speeds("<unset>", None), [None, None])
+
+    def test_non_string_recorded_as_null_without_stopping_other_messages(self):
+        for broken in (1, True, ["fast"], {"mode": "fast"}):
+            with self.subTest(broken=broken):
+                self.assertEqual(self._recorded_speeds(broken, "fast"), [None, "fast"])
 
 
 class TestServiceTierCaptured(_BaseFixture):
@@ -351,36 +614,15 @@ class TestModuleLevelExports(_BaseFixture):
         from analyzer.rescan.assistant_usage import extract_assistant_usage
         self.assertTrue(callable(extract_assistant_usage))
 
-    def test_scan_dedup_keys_returns_session_message_id_set(self):
-        from analyzer.rescan.assistant_usage import scan_dedup_keys
-        _write_jsonl(self.usage_file, [
-            {"event_type": "assistant_usage", "session_id": "s1",
-             "message_id": "m1", "timestamp": "2026-05-01T10:00:00+00:00"},
-            {"event_type": "assistant_usage", "session_id": "s2",
-             "message_id": "m2", "timestamp": "2026-05-01T10:00:01+00:00"},
-            {"event_type": "skill_tool", "session_id": "s1",
-             "timestamp": "2026-05-01T10:00:02+00:00"},
-        ])
-        keys = scan_dedup_keys(self.usage_file)
-        self.assertIsInstance(keys, set)
-        self.assertIn(("s1", "m1"), keys)
-        self.assertIn(("s2", "m2"), keys)
-        self.assertEqual(len(keys), 2)
-
-    def test_scan_dedup_keys_empty_when_no_file(self):
-        from analyzer.rescan.assistant_usage import scan_dedup_keys
-        keys = scan_dedup_keys(self.tmpdir / "nonexistent.jsonl")
-        self.assertEqual(keys, set())
-
     def test_agent_id_from_filename_is_module_public(self):
         from analyzer.rescan.assistant_usage import agent_id_from_filename
         self.assertEqual(agent_id_from_filename(Path("agent-foo123.jsonl")), "foo123")
         self.assertEqual(agent_id_from_filename(Path("other-foo.jsonl")), "")
 
 
-class TestExistingScanExistingStateUnchanged(_BaseFixture):
-    def test_scan_existing_state_still_returns_two_sets(self):
-        from analyzer.rescan.assistant_usage import _scan_existing_state
+class TestSnapshot(_BaseFixture):
+    def test_snapshot_has_dedup_keys_and_valid_agent_ids(self):
+        from analyzer.rescan.assistant_usage import _read_snapshot
         _write_jsonl(self.usage_file, [
             {"event_type": "assistant_usage", "session_id": "s1",
              "message_id": "m1", "timestamp": "2026-05-01T10:00:00+00:00"},
@@ -388,12 +630,9 @@ class TestExistingScanExistingStateUnchanged(_BaseFixture):
              "subagent_id": "agent1", "subagent_type": "Explore",
              "timestamp": "2026-05-01T10:00:01+00:00"},
         ])
-        result = _scan_existing_state(self.usage_file, "s1")
-        self.assertIsInstance(result, tuple)
-        self.assertEqual(len(result), 2)
-        existing_keys, valid_agent_ids = result
-        self.assertIn(("s1", "m1"), existing_keys)
-        self.assertIn("agent1", valid_agent_ids)
+        snapshot = _read_snapshot(self.usage_file, "s1")
+        self.assertEqual(snapshot.message_keys, {("s1", "m1")})
+        self.assertEqual(snapshot.valid_agent_ids, {"agent1"})
 
 
 if __name__ == "__main__":

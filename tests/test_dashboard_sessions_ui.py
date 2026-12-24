@@ -35,6 +35,8 @@ import unittest
 from pathlib import Path
 
 from _dashboard_template_loader import load_assembled_template
+from _model_family_cases import MODEL_FAMILY_CASES
+from analyzer.cost import LONG_PROMPT_PRICING, LONG_PROMPT_THRESHOLD_TOKENS
 
 _TEMPLATE_DIR = Path(__file__).parent.parent / "dashboard" / "template"
 _HELPERS_JS = _TEMPLATE_DIR / "scripts" / "10_helpers.js"
@@ -331,6 +333,13 @@ class TestSessionsRendererBehavior(unittest.TestCase):
         out = self._run_node("window.__sessions.inferModelFamily('claude-fable-5[1m]')")
         self.assertEqual(out, "fable")
 
+    def test_infer_model_family_matches_shared_cases(self):
+        models = json.dumps([model for model, _ in MODEL_FAMILY_CASES])
+        out = self._run_node(f"{models}.map(m => window.__sessions.inferModelFamily(m))")
+        self.assertEqual(
+            list(zip([model for model, _ in MODEL_FAMILY_CASES], out)), MODEL_FAMILY_CASES
+        )
+
     # ---------- buildModelChips ----------
     def test_build_model_chips_single(self):
         out = self._run_node(
@@ -346,6 +355,17 @@ class TestSessionsRendererBehavior(unittest.TestCase):
             "window.__sessions.buildModelChips({'claude-fable-5': 3})"
         )
         self.assertIn('class="model-chip m-fable"', out)
+
+    def test_build_model_chips_skips_synthetic(self):
+        out = self._run_node(
+            "window.__sessions.buildModelChips({'<synthetic>': 5, 'claude-opus-5': 3})"
+        )
+        self.assertEqual(out.count('class="model-chip '), 1)
+        self.assertIn('class="model-chip m-opus"', out)
+
+    def test_build_model_chips_only_synthetic_is_dash(self):
+        out = self._run_node("window.__sessions.buildModelChips({'<synthetic>': 5})")
+        self.assertEqual(out, '<span class="dim">—</span>')
 
     def test_build_model_chips_mixed(self):
         out = self._run_node(
@@ -710,3 +730,33 @@ class TestSessionsHelpPopVerbatim:
         if 'session_start' in body:
             assert '集計対象外' in body, \
                 "hp-sessions に session_start 起点 claim が残るが集計対象外 note が無い"
+
+    def test_hp_sessions_body_explains_model_family(self):
+        """モデル chip の family と、`<synthetic>` だけの session の扱い (Issue #149)。"""
+        template = _load_template()
+        idx = template.index('id="hp-sessions"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert 'fable は Mythos を含む' in body
+        assert '&lt;synthetic&gt;' in body
+
+    def test_hp_tokens_body_matches_cache_rates(self):
+        """hp-tokens の倍率 claim が価格表と一致する (Issue #139)。"""
+        template = _load_template()
+        idx = template.index('id="hp-tokens"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert 'モデルにより input の 1/10〜1/40 の単価' in body
+        assert '5 分 cache は input の 1.25 倍、1 時間 cache は 2 倍の単価' in body
+        assert '内訳の記録が無い分は 5 分として計算' in body
+
+    def test_hp_cost_body_explains_conditional_rates(self):
+        """hp-cost が、単価の変わる条件を実装どおりに説明する (Issue #151)。"""
+        template = _load_template()
+        idx = template.index('id="hp-cost"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert f'{LONG_PROMPT_THRESHOLD_TOKENS:,} token を超える' in body
+        assert set(LONG_PROMPT_PRICING) == {'claude-haiku-5-5'} and 'Haiku 5.5' in body
+        assert 'fast mode の単価は、公式の料金表にある model にだけ使う' in body
+        assert '速度の記録が無い message は通常の単価で計算' in body

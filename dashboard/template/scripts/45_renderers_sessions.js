@@ -29,9 +29,12 @@
 
     // 未知 model 名 → sonnet fallback (cost_metrics.calculate_message_cost と整合)
     // 優先順 fable → opus → haiku → sonnet は Python 側 infer_model_family と 1:1 契約
+    // <synthetic> は実モデルではないので null を返す
     function inferModelFamily(model) {
+      if (model === '<synthetic>') return null;
       const m = String(model || '').toLowerCase();
-      if (m.indexOf('fable') !== -1) return 'fable';
+      // Mythos は独立した family にせず fable に含める (理由は Python 側を参照)
+      if (m.indexOf('fable') !== -1 || m.indexOf('mythos') !== -1) return 'fable';
       if (m.indexOf('opus') !== -1) return 'opus';
       if (m.indexOf('haiku') !== -1) return 'haiku';
       if (m.indexOf('sonnet') !== -1) return 'sonnet';
@@ -41,7 +44,7 @@
     function buildModelChips(models) {
       if (!models || typeof models !== 'object') return '<span class="dim">—</span>';
       const entries = Object.keys(models).map(k => [k, Number(models[k]) || 0])
-                          .filter(e => e[1] > 0)
+                          .filter(e => e[1] > 0 && inferModelFamily(e[0]) !== null)
                           .sort((a, b) => b[1] - a[1]);
       if (entries.length === 0) return '<span class="dim">—</span>';
       return '<div class="model-chips">' + entries.map(function(pair) {

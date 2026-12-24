@@ -175,6 +175,22 @@ class TestAggregateSessionStats:
         assert s["resume_count"] == 1
         assert s["resume_rate"] == 0.5
 
+    def test_session_stats_counts_restarted_session_once(self, tmp_path):
+        """同じ session_id の resume / compact は session を増やさない (Issue #148)"""
+        usage_file = tmp_path / "usage.jsonl"
+        write_events(usage_file, [
+            {"event_type": "session_start", "source": "startup", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:00:00+00:00"},
+            {"event_type": "session_start", "source": "resume", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T01:00:00+00:00"},
+            {"event_type": "session_start", "source": "resume", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T02:00:00+00:00"},
+            {"event_type": "session_start", "source": "compact", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T03:00:00+00:00"},
+            {"event_type": "session_start", "source": "clear", "session_id": "s2", "project": "p", "timestamp": "2026-01-01T04:00:00+00:00"},
+        ])
+        mod = load_summary_module(usage_file)
+        s = mod.aggregate_session_stats(mod.load_events())
+        assert s["total_sessions"] == 2
+        assert s["resume_count"] == 1
+        assert s["resume_rate"] == 0.5
+
     def test_session_stats_zero_when_empty(self, tmp_path):
         usage_file = tmp_path / "usage.jsonl"
         write_events(usage_file, [])
@@ -385,6 +401,19 @@ class TestPrintReportIncludeCost:
         cost_section = stdout[stdout.find("Top 10 sessions"):]
         assert cost_section.count("session_") == 10
 
+    def test_summary_include_cost_ignores_synthetic(self, tmp_path):
+        real = _session_with_usage("real", "proj", "2026-05-01T09:59:00+00:00",
+                                   "2026-05-01T10:00:00+00:00", in_t=1_000_000, out_t=0)
+        synthetic = [
+            _session_start("fake", "proj", "2026-05-01T09:59:00+00:00"),
+            *[_au_event(sid, "proj", "2026-05-01T10:01:00+00:00", model="<synthetic>",
+                        in_t=1_000_000, msg_id="x") for sid in ("real", "fake")],
+        ]
+        stdout, _ = self._run(real + synthetic, tmp_path=tmp_path)
+        cost_section = stdout[stdout.find("=== Cost"):]
+        assert "Total estimated cost: $3.0000" in cost_section
+        assert "fake" not in cost_section
+
     def test_summary_include_cost_prints_disclaimer(self, tmp_path):
         events = _session_with_usage("s1", "proj", "2026-05-01T09:59:00+00:00",
                                      "2026-05-01T10:00:00+00:00", msg_id="m1")
@@ -403,3 +432,17 @@ class TestPrintReportIncludeCost:
         stdout, _ = self._run([], tmp_path=tmp_path)
         assert "Total estimated cost: $" in stdout
         assert "Top 10 sessions by estimated cost" in stdout
+
+
+class TestFailureLabels:
+    def test_only_subagents_are_labelled_as_launch_failures(self, tmp_path, capsys):
+        """Subagent で測れるのは主に起動の失敗なので、Skill の失敗と名前を分ける (Issue #132)"""
+        common = {"project": "p", "session_id": "s", "timestamp": "2026-01-01T00:00:00+00:00", "success": False}
+        mod = load_summary_module(tmp_path / "usage.jsonl")
+        mod.print_report([
+            {"event_type": "skill_tool", "skill": "simplify", **common},
+            {"event_type": "subagent_start", "subagent_type": "Explore", **common},
+        ])
+        out = capsys.readouterr().out
+        assert "     1  fail=  1 (100%)  simplify" in out
+        assert "     1  launch_fail=  1 (100%)  avg=      -  Explore" in out

@@ -14,6 +14,7 @@ import importlib
 import json
 import multiprocessing
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -75,6 +76,62 @@ class TestSharedLockAcquire:
         assert data_file.exists()
 
 
+class TestAppendDerivedEvent:
+    """Issue #140: 既存の記録の確認と追記を 1 つの排他区間で行う append"""
+
+    def test_appends_what_derive_returns(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_derived_event(
+            data_file, {"event_type": "x"}, lambda event: {**event, "extra": 1}
+        )
+        assert _read_lines(data_file) == [{"event_type": "x", "extra": 1}]
+
+    def test_derive_runs_while_other_appenders_are_locked_out(self, tmp_path, fresh_append_module):
+        def is_locked_out() -> bool:
+            fd = _lock.open_lock_file(tmp_path / "custom.lock")
+            try:
+                _lock.acquire_shared(fd, blocking=False)
+            except OSError:
+                return True
+            finally:
+                os.close(fd)
+            return False
+
+        fresh_append_module.append_derived_event(
+            tmp_path / "usage.jsonl",
+            {"event_type": "x"},
+            lambda event: {**event, "locked_out": is_locked_out()},
+        )
+        assert _read_lines(tmp_path / "usage.jsonl") == [{"event_type": "x", "locked_out": True}]
+
+
+class TestAppendSelectedEvents:
+    """PR #145: 複数 event の重複確認と追記を 1 つの排他区間で行う append"""
+
+    def test_appends_only_selected_events(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_selected_events(
+            data_file, [{"n": 1}, {"n": 2}, {"n": 3}], lambda events: events[1:]
+        )
+        assert _read_lines(data_file) == [{"n": 2}, {"n": 3}]
+
+    def test_nothing_selected_writes_nothing(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_selected_events(data_file, [{"n": 1}], lambda events: [])
+        assert _read_lines(data_file) == []
+
+    def test_lock_failure_keeps_every_event_in_alerts(self, tmp_path, fresh_append_module, monkeypatch):
+        def fail(*_args, **_kwargs):
+            raise OSError("lock failed")
+
+        monkeypatch.setattr(fresh_append_module._lock, "acquire_exclusive", fail)
+        fresh_append_module.append_selected_events(
+            tmp_path / "usage.jsonl", [{"n": 1}, {"n": 2}], lambda events: events
+        )
+        alerts = _read_lines(tmp_path / "health_alerts.jsonl")
+        assert [a["event_payload"] for a in alerts] == [{"n": 1}, {"n": 2}]
+
+
 # ---------------------------------------------------------------------------
 # TestArchiveContention: archive job (LOCK_EX) と並行 — 5 retry × 100ms で待機後成功
 # ---------------------------------------------------------------------------
@@ -112,6 +169,47 @@ def _hook_appends_with_lock(data_file: str, lock_path: str, alerts_path: str, ev
     _append.append_event(Path(data_file), event)
     elapsed = time.time() - start
     result_queue.put(elapsed)
+
+
+_FAILING_APPEND = """
+import resource, sys
+from pathlib import Path
+from analyzer.hot_append import append_selected_events, exclusive_access, append_or_restore
+resource.setrlimit(resource.RLIMIT_FSIZE, (20000, resource.RLIM_INFINITY))
+path, via = Path(sys.argv[1]), sys.argv[2]
+events = [{"event_type": "x", "pad": "x" * 9000}] * 5
+if via == "hook":
+    append_selected_events(path, events, lambda events: events)
+else:
+    with exclusive_access(path):
+        append_or_restore(path, events)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires RLIMIT_FSIZE")
+class TestAppendFailsHalfway:
+    """書きかけの行が残ると、次の hook の行が連結されて両方読めなくなる"""
+
+    def _fail(self, data_file: Path, via: str) -> None:
+        result = subprocess.run(
+            [sys.executable, "-c", _FAILING_APPEND, str(data_file), via],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
+            env={**os.environ, "USAGE_JSONL_LOCK": str(data_file) + ".lock"},
+        )
+        assert "File too large" in result.stderr
+
+    @pytest.mark.parametrize("via", ["hook", "rescan"])
+    def test_existing_file_is_restored(self, tmp_path, via):
+        data_file = tmp_path / "usage.jsonl"
+        data_file.write_bytes(b'{"event_type": "kept"}\n')
+        self._fail(data_file, via)
+        assert data_file.read_bytes() == b'{"event_type": "kept"}\n'
+
+    @pytest.mark.parametrize("via", ["hook", "rescan"])
+    def test_new_file_is_left_empty(self, tmp_path, via):
+        data_file = tmp_path / "usage.jsonl"
+        self._fail(data_file, via)
+        assert data_file.read_bytes() == b""
 
 
 class TestArchiveContention:
@@ -226,6 +324,33 @@ class TestBlockingThroughLongHold:
 # ---------------------------------------------------------------------------
 
 
+_LOCKING_MODULES = ("analyzer.platform.lock", "analyzer.hot_append")
+
+
+def _reachable_modules() -> list[tuple]:
+    """`sys.modules` と親 package の属性のそれぞれから届く module。"""
+    parents = [name.rpartition(".") for name in _LOCKING_MODULES]
+    return [
+        tuple(importlib.import_module(name) for name in _LOCKING_MODULES),
+        tuple(getattr(sys.modules[parent], attribute) for parent, _, attribute in parents),
+    ]
+
+
+def _import_without_locking(monkeypatch) -> tuple:
+    """fcntl も msvcrt も無い状態で import し直す。元の module には monkeypatch が戻す。"""
+    for name in _LOCKING_MODULES:
+        importlib.import_module(name)  # 未 import だと monkeypatch に戻す先が無い
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    for name in _LOCKING_MODULES:
+        parent, _, attribute = name.rpartition(".")
+        monkeypatch.delitem(sys.modules, name)
+        # sys.modules だけでは足りない: `from analyzer.platform import lock` は
+        # 親 package の属性を先に見るので、戻さないと lock なしの module を拾い続ける
+        monkeypatch.delattr(sys.modules[parent], attribute)
+    return tuple(importlib.import_module(name) for name in _LOCKING_MODULES)
+
+
 class TestNoLockingDegrade:
     """Issue #44: fcntl も msvcrt も両方 import 不能な特殊環境での degrade 経路。
 
@@ -236,35 +361,24 @@ class TestNoLockingDegrade:
     """
 
     def test_lockless_degrade_when_neither_module_available(self, tmp_path, monkeypatch):
-        # fcntl と msvcrt の両方を ImportError にする
-        monkeypatch.setitem(sys.modules, "fcntl", None)
-        monkeypatch.setitem(sys.modules, "msvcrt", None)
+        fresh_lock, fresh_append = _import_without_locking(monkeypatch)
+        assert fresh_lock._HAS_FCNTL is False
+        assert fresh_lock._HAS_MSVCRT is False
 
-        # _lock を reload して _HAS_FCNTL=False, _HAS_MSVCRT=False を効かせる
-        sys.modules.pop("analyzer.platform.lock", None)
-        sys.modules.pop("analyzer.hot_append", None)
-        import analyzer.platform.lock as fresh_lock  # noqa: E402
-        importlib.reload(fresh_lock)
-        import analyzer.hot_append as fresh_append  # noqa: E402
-        importlib.reload(fresh_append)
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append.append_event(
+            data_file, {"event_type": "x", "session_id": "s"}
+        )
 
-        try:
-            assert fresh_lock._HAS_FCNTL is False
-            assert fresh_lock._HAS_MSVCRT is False
+        events = _read_lines(data_file)
+        assert events == [{"event_type": "x", "session_id": "s"}]
 
-            data_file = tmp_path / "usage.jsonl"
-            fresh_append.append_event(
-                data_file, {"event_type": "x", "session_id": "s"}
-            )
-
-            events = _read_lines(data_file)
-            assert events == [{"event_type": "x", "session_id": "s"}]
-        finally:
-            # 後続テストのため module を本来の状態に戻す
-            sys.modules.pop("analyzer.hot_append", None)
-            sys.modules.pop("analyzer.platform.lock", None)
-            monkeypatch.delitem(sys.modules, "fcntl", raising=False)
-            monkeypatch.delitem(sys.modules, "msvcrt", raising=False)
+    def test_original_modules_are_back_after_degrade(self):
+        before = _reachable_modules()
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            degraded = _import_without_locking(monkeypatch)
+            assert _reachable_modules() == [degraded, degraded]
+        assert _reachable_modules() == before
 
 
 # ---------------------------------------------------------------------------

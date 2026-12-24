@@ -89,6 +89,10 @@ def test_no_residual_english_labels():
 
         # 動的構築の TERNARY EXPR
         "' invocations' : ' uses'",
+
+        # 測れるのは主に起動の失敗 (Issue #132)
+        "Subagent 失敗率",
+        '<span class="pop-ttl">失敗率 (週次)</span>',
     ]
     for s in forbidden:
         assert s not in template, f"{s!r} がテンプレに残存している"
@@ -160,6 +164,13 @@ def test_required_new_labels_present():
 
         # 動的構築の TERNARY EXPR 新形
         "' 呼び出し' : ' 件'",
+
+        # Subagent 起動失敗率 (Issue #132)。Skill は FAIL / fail のまま
+        "</span>Subagent 起動失敗率 (週次)</span>",
+        '<span class="pop-ttl">起動失敗率 (週次)</span>',
+        'aria-label="Subagent 起動失敗率 週次トレンド',
+        "kind === 'subagent' ? 'LAUNCH FAIL ' : 'FAIL '",
+        "subKind === 'subagent' ? 'launch fail' : 'fail'",
     ]
     for s in required:
         assert s in template, f"{s!r} がテンプレに見当たらない"
@@ -307,3 +318,12 @@ def test_empty_state_messages_unified():
     assert matches, "empty 状態セルが 1 件もマッチしない (regex 不一致の可能性)"
     for txt in matches:
         assert txt.strip() == "no data", f"empty state {txt!r} が 'no data' でない"
+
+
+def test_session_kpi_help_matches_unique_session_count():
+    """Issue #148: session は session_id 単位で数える。開始回数を数えていた頃の説明を残さない。"""
+    template = _load()
+    for stale in ("セッションの開始回数", "別セッションとして数える", "セッション開始のうち"):
+        assert stale not in template, stale
+    for claim in ("同じ <code>session_id</code> は 1 件", "1 回以上 Resume された session の割合"):
+        assert claim in template, claim

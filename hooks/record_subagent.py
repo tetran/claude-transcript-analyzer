@@ -30,9 +30,39 @@ def _now_iso() -> str:
 _SUBAGENT_TOOL_NAMES = {"Task", "Agent"}
 
 
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _duration_fields(data: dict) -> dict:
+    """PostToolUse payload から所要時間の field を作る (Issue #137)。
+
+    `duration_ms` は subagent の実行時間、`launch_duration_ms` は起動処理だけの時間。
+    起動直後に返る status (async_launched / teammate_spawned 等) は後者になる。
+    """
+    tool_response = data.get("tool_response")
+    response = tool_response if isinstance(tool_response, dict) else {}
+    # status が無いのは、非同期起動が無かった頃の payload
+    if response.get("status", "completed") != "completed":
+        return {"launch_duration_ms": data["duration_ms"]} if "duration_ms" in data else {}
+    if _is_number(response.get("totalDurationMs")):
+        return {"duration_ms": response["totalDurationMs"]}
+    return {"duration_ms": data["duration_ms"]} if "duration_ms" in data else {}
+
+
+def _launched_agent_fields(data: dict) -> dict:
+    """起動された subagent の ID。
+
+    payload 直下の `agent_id` は使わない: 入れ子の起動では親 subagent の ID が入る。
+    """
+    tool_response = data.get("tool_response")
+    agent_id = tool_response.get("agentId") if isinstance(tool_response, dict) else None
+    return {"subagent_id": agent_id} if isinstance(agent_id, str) and agent_id else {}
+
+
 def _enrich_with_post_tool_use_meta(event: dict, data: dict) -> None:
-    if "duration_ms" in data:
-        event["duration_ms"] = data["duration_ms"]
+    event.update(_launched_agent_fields(data))
+    event.update(_duration_fields(data))
     if "permission_mode" in data:
         event["permission_mode"] = data["permission_mode"]
     if "tool_use_id" in data:
@@ -49,7 +79,9 @@ def _enrich_with_failure_meta(event: dict, data: dict) -> None:
     if "is_interrupt" in data:
         event["is_interrupt"] = data["is_interrupt"]
     if "duration_ms" in data:
-        event["duration_ms"] = data["duration_ms"]
+        # duration_ms にはしない: 失敗の多くは起動の拒否 (type 不明 / 同時実行数の上限等) で、
+        # 同期実行の途中で API エラーになった失敗も届くが、payload に段階を示す field は無い
+        event["launch_duration_ms"] = data["duration_ms"]
     if "permission_mode" in data:
         event["permission_mode"] = data["permission_mode"]
     if "tool_use_id" in data:
@@ -97,6 +129,8 @@ def _handle_subagent_start(data: dict) -> None:
         "session_id": data.get("session_id", ""),
         "timestamp": _now_iso(),
     }
+    if data.get("agent_id"):
+        event["subagent_id"] = data["agent_id"]
     append_event(DATA_FILE, event)
 
 

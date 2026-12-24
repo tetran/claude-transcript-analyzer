@@ -153,13 +153,13 @@ class TestExtractEventsFromRow:
         assert events[0]["subagent_type"] == "Plan"
 
     def test_user_slash_command_from_user_row(self):
-        content = "<command-name>/insights</command-name>\n<command-message>foo</command-message>"
+        content = "<command-name>/patch-release</command-name>\n<command-message>foo</command-message>"
         row = self._make_user_row(content)
         events = rs._extract_events_from_row(row)
         assert len(events) == 1
         ev = events[0]
         assert ev["event_type"] == "user_slash_command"
-        assert ev["skill"] == "/insights"
+        assert ev["skill"] == "/patch-release"
         assert ev["args"] == ""
         assert ev["project"] == "chirper"
         assert ev["session_id"] == "sess1"
@@ -168,14 +168,6 @@ class TestExtractEventsFromRow:
         content = "<command-name>/clear</command-name>"
         row = self._make_user_row(content)
         assert rs._extract_events_from_row(row) == []
-
-    def test_all_builtin_commands_excluded(self):
-        builtins = ["/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-                    "/model", "/resume", "/context", "/skills", "/hooks", "/fast"]
-        for cmd in builtins:
-            content = f"<command-name>{cmd}</command-name>"
-            row = self._make_user_row(content)
-            assert rs._extract_events_from_row(row) == [], f"{cmd} should be excluded"
 
     def test_non_skill_tool_use_is_ignored(self):
         # Bash など Skill/Task 以外は無視
@@ -365,9 +357,9 @@ class TestScanAll:
         assert "Scanning" in stderr_buf.getvalue()
 
 
-# ========== Phase 5: write_events ==========
+# ========== Phase 5: overwrite_events ==========
 
-class TestWriteEvents:
+class TestOverwriteEvents:
     def _make_event(self, skill: str) -> dict:
         return {
             "event_type": "skill_tool",
@@ -378,35 +370,25 @@ class TestWriteEvents:
             "timestamp": "2026-01-01T00:00:00+00:00",
         }
 
-    def test_write_events_overwrites_existing_file(self, tmp_path):
+    def test_overwrite_events_overwrites_existing_file(self, tmp_path):
         out = tmp_path / "usage.jsonl"
         out.write_text(json.dumps(self._make_event("old-skill")) + "\n", encoding="utf-8")
 
-        rs.write_events([self._make_event("new-skill")], out, append=False)
+        rs.overwrite_events([self._make_event("new-skill")], out, [])
 
         events = read_events(out)
         assert len(events) == 1
         assert events[0]["skill"] == "new-skill"
 
-    def test_write_events_append_mode_adds_to_existing(self, tmp_path):
-        out = tmp_path / "usage.jsonl"
-        rs.write_events([self._make_event("skill-a")], out, append=False)
-        rs.write_events([self._make_event("skill-b")], out, append=True)
-
-        events = read_events(out)
-        assert len(events) == 2
-        assert events[0]["skill"] == "skill-a"
-        assert events[1]["skill"] == "skill-b"
-
-    def test_write_events_creates_parent_directory(self, tmp_path):
+    def test_overwrite_events_creates_parent_directory(self, tmp_path):
         nested = tmp_path / "a" / "b" / "c" / "usage.jsonl"
-        rs.write_events([self._make_event("skill-x")], nested, append=False)
+        rs.overwrite_events([self._make_event("skill-x")], nested, [])
         assert nested.exists()
 
-    def test_write_events_writes_valid_jsonl(self, tmp_path):
+    def test_overwrite_events_writes_valid_jsonl(self, tmp_path):
         out = tmp_path / "usage.jsonl"
         events = [self._make_event("skill-a"), self._make_event("skill-b")]
-        rs.write_events(events, out, append=False)
+        rs.overwrite_events(events, out, [])
 
         lines = out.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 2

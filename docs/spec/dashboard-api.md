@@ -19,10 +19,10 @@
   (period 不変)。
 - 不正値 / 空値 / 不在 → `"all"` に fallback (lenient: 400 を返さない)。
 - 三段 pair-straddling filter: timestamp 第一段 cut 後、`subagent_start ↔ subagent_lifecycle_start` の
-  `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内 sibling、および
+  sibling (同じ agent ID。ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内)、および
   `subagent_start ↔ subagent_stop` の paired 直近を再 include する。これは
   `analyzer.subagent._pair_invocations_with_stops` の `start_ts <= stop_ts < next_start_ts`
-  pairing semantics を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
+  pairing semantics (旧 event。ID があれば ID で対応付ける) を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
   period boundary 跨ぎで silent drift しないことを保証するため。
 
 ### Period 適用 scope (14 field)
@@ -34,7 +34,7 @@
 - Overview: `model_distribution` (Issue #106 / v0.8.0〜)
 - Sessions: `session_stats` (Issue #114 / v0.8.1〜) — 5 sub-field
   (`total_sessions` / `resume_count` / `resume_rate` / `compact_count` / `permission_prompt_count`)
-  はすべて period 内集計。
+  はすべて period 内集計。session の数え方は [`session_stats`](#session_stats-issue-148-v085) を参照。
 
 ### 全期間 (period 不変) scope (7 field)
 
@@ -105,7 +105,7 @@
 #### `subagent_kinds_total: int`
 
 - 集計式: `len(aggregate_subagent_metrics(events))`
-- = invocation 単位 dedup (`subagent_start` + `subagent_lifecycle_start` を `INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 秒以内ペアで 1 invocation 化) 後の unique subagent type 数
+- = invocation 単位 dedup (`subagent_start` + `subagent_lifecycle_start` を同じ agent ID で、ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 秒以内ペアで 1 invocation 化) 後の unique subagent type 数
 - 同 type の複数 invocation は **1 kind** としてカウント (= type-level dedup)
 - drift guard は `test_subagent_kinds_total_matches_aggregate_subagents_when_below_cap`
 - empty events では `0`
@@ -396,8 +396,13 @@ trade-off:
 ```
 
 - `p50_duration_ms` / `p90_duration_ms` / `p99_duration_ms`: **ミリ秒**。
+  実行時間を表す。実行中の subagent や stop が届かなかった非同期起動は、所要時間なしとして扱う
+  (0 や起動処理の時間を代わりに使わない)。測り方は
+  `docs/reference/subagent-invocation-pairing.md` を参照。
   duration が観測できなかった invocation は計算対象外なので `sample_count <= count` の
   関係が常に成り立つ
+- `count`: 実行の回数。同じ agent ID の開始と完了は時間差に関係なく 1 件、再開された agent は実行ごとに
+  1 件。agent ID の無い旧 event は 1 秒の時間窓で同定する。
 - `sample_count`: percentile 計算に入った sample 数 (= duration が None でない invocation 数)
 - 計算手法: `statistics.quantiles(data, n=100, method="inclusive")` で 99 cuts を取り
   index 49/89/98 を採用 (= **Excel `PERCENTILE.INC` 等価**、線形補間)。
@@ -412,9 +417,41 @@ trade-off:
 percentile table 専用ではなく、Overview の subagent ranking や `reports/summary.py`
 (将来の `reports/summary.py` percentile 拡張) からも同じ schema を参照する。
 
+### `failure_count` / `failure_rate` の意味と画面の名称 (Issue #132)
+
+`subagent_ranking` と `subagent_failure_trend` の `failure_rate` は **起動失敗率** を表す。
+field 名は変えず、画面では、主に起動の失敗を数えていると分かる名称で表示する。
+
+| field | 画面の名称 |
+|---|---|
+| `subagent_failure_trend[].failure_rate` | Quality の「Subagent 起動失敗率 (週次)」 |
+| `subagent_ranking[].failure_count` / `failure_rate` | Overview の「Subagent 呼び出し」の `LAUNCH FAIL N (P%)`、tooltip の `launch fail` |
+
+`reports/summary.py` は同じ値を `launch_fail=` と表示する。`skill_ranking` の `failure_rate` は
+Skill の失敗率という別の指標で、画面も `FAIL` のまま。
+
+- 分子 (`failure_count`): `PostToolUseFailure(Task|Agent)` が届いた invocation。記録では
+  `subagent_start` の `success: false`
+- 分母 (`count`): 失敗した分も含む全 invocation。再開された agent は実行ごとに 1 件
+- 起動後の失敗は、`PostToolUseFailure` が届くものだけが分子に入る
+  - 入る: 同期実行の subagent が、文章を出力する前 (出力なし、または tool 呼び出しだけ) に API エラーで
+    終わった場合。`error` は `Agent terminated early due to an API error` で始まる
+    ([公式仕様](https://code.claude.com/docs/en/sub-agents))
+  - 入らない: 文章を出力した後の API エラー (途中までの出力が返り、`PostToolUse` が届く) と、
+    バックグラウンド実行の途中の失敗 (`PostToolUse` は起動直後に届き、`SubagentStop` の payload には成否を
+    示す field が無い)
+- **既知の制限**: 起動後に失敗して `PostToolUseFailure` が届いた呼び出しは、分母で 2 件になる
+  (1 回の呼び出しで `count: 2, failure_count: 1`)。失敗の event に agent ID が無く、先に届いた
+  `SubagentStart` と同じ呼び出しだと判定できない
+- 権限の拒否や入力の検証エラーでは `PostToolUseFailure` が発火しないため、分子に入らない
+- `PostToolUseFailure` の payload に失敗の段階を示す field は無い。集計は段階を判別せず、届いたものを
+  すべて数える
+- `tool_response.success` や `subagent_stop.success` が `false` の過去の event も分子に入る。現行の payload に
+  この 2 つは無い
+
 ## `subagent_failure_trend` (Issue #60, v0.7.0〜)
 
-subagent invocation の **週次 failure_rate trend**。Quality ページで折れ線描画される。
+subagent invocation の **週次 failure_rate (起動失敗率) trend**。Quality ページで折れ線描画される。
 
 ### 形
 
@@ -495,10 +532,10 @@ for each notification N (permission|permission_prompt) in session S:
     start_ts = end_ts - (ev.duration_ms / 1000) if ev.duration_ms else end_ts
     if start_ts <= N.ts <= end_ts:                 covers, start_ts
     elif end_ts <= N.ts <= end_ts + 30s:           after, end_ts
-  for ev in usage_invocation_events(S):
-    start_ts, end_ts = analyzer.subagent.subagent_invocation_interval(ev)
-    # subagent_start (= 終了時刻 ts): [end - duration, end]
-    # subagent_lifecycle_start (lifecycle-only): [start, start + duration]
+  for start_ts, end_ts, ev in analyzer.subagent.usage_invocation_intervals(events of S):
+    # 非同期起動 / lifecycle-only: [開始, 開始 + duration]
+    # 同期実行の subagent_start (= 終了時刻 ts): [end - duration, end]
+    # 所要時間なし (実行中など): 点区間
     if start_ts <= N.ts <= end_ts:                 covers, start_ts
     elif end_ts <= N.ts <= end_ts + 30s:           after, end_ts
   if any covers: pick most recent start_ts
@@ -600,6 +637,7 @@ panel が消費する。
 compact_start のみで session_start が無い orphan session_id は histogram から
 **除外** (= 0 bucket への混入を避ける) するが、`worst_sessions` には載せる。
 histogram の 0 bucket 分母を「実観測 session 数」に揃えるため。
+4 bucket の合計は `period=all` の `session_stats.total_sessions` と一致する。
 
 ### worst_sessions
 
@@ -617,7 +655,7 @@ aggregator は **共通の正規化規則** で skill 名を扱う:
 | event_type | `skill` フィールドの形 |
 |-----------|---------------------|
 | `skill_tool` | `"codex-review"` (先頭 `/` なし、`tool_input.skill` 由来) |
-| `user_slash_command` | `"/codex-review"` (先頭 `/` あり、`command_name` 由来) |
+| `user_slash_command` | `"/codex-review"` (先頭 `/` あり。`UserPromptExpansion` があれば `command_name` 由来の解決後の名前、無ければ入力されたままの名前) |
 
 → aggregator 内で `lstrip("/")` を適用し、**先頭の `/` を全て剥がして** 同じ
 key にマージする (例: `"//foo"` も `"/foo"` も `"foo"` に正規化される)。
@@ -810,6 +848,76 @@ Surface ページ「Hibernating skills」panel が消費する。
 aggregator は `now: datetime | None = None` キーワード引数を受け、`None` 時
 `datetime.now(timezone.utc)` 既定。
 
+## `session_stats` (Issue #148, v0.8.5〜)
+
+Overview の KPI (sessions / resume rate / compactions / permission gate) が使う集計。
+`reports/summary.py` も同じ数え方をする (`analyzer.session.count_sessions` を共用)。
+
+### 形
+
+```json
+{
+  "session_stats": {
+    "total_sessions": 860,
+    "resume_count": 34,
+    "resume_rate": 0.0395,
+    "compact_count": 12,
+    "permission_prompt_count": 178
+  }
+}
+```
+
+### field の意味
+
+`session_start` は 1 つの session で複数回記録される (`resume` / `compact` は `session_id` を
+引き継ぐ。`usage-jsonl-events.md` の「`session_start` 注意」を参照)。
+そのため session に関する 3 field は、行数ではなく一意な `session_id` で数える。
+
+| field | 意味 | v0.8.4 まで |
+|---|---|---|
+| `total_sessions` | `session_start` を観測した session の数 | `session_start` の行数 |
+| `resume_count` | `source="resume"` の `session_start` が 1 回以上ある session の数 | `source="resume"` の行数 |
+| `resume_rate` | `resume_count / total_sessions` (0〜1)。`total_sessions` が 0 なら `0.0` | 行数どうしの比 |
+| `compact_count` | `compact_start` の件数。session 単位ではなく発生回数 | 同じ |
+| `permission_prompt_count` | 承認待ち `notification` の件数。session 単位ではなく発生回数 | 同じ |
+
+- `session_id` が空の `session_start` は数えない
+- `session_start` を一度も観測していない session は数えない (`compact_density` の
+  histogram、`session_breakdown` と同じ)
+
+### period 指定時の数え方
+
+`total_sessions` は「period 内に活動を表す event が 1 件以上あり、`session_start` を観測した session」の数。
+活動を表す event は、`session_end` と、`model` が `<synthetic>` の `assistant_usage` を除くすべての event。
+`session_start` 自体は period より前でもよい。
+
+| period より前 | period 内 | `total_sessions` | `resume_count` |
+|---|---|---|---|
+| `startup` | `resume` (何回でも) | 1 | 1 |
+| `startup` | compact (`compact_start`、`source="compact"`) のみ | 1 | 0 |
+| `startup` | `assistant_usage` など、`session_start` / `session_end` 以外の event がある | 1 | 0 |
+| `startup` | `session_end` のみ | 0 | 0 |
+| `startup` | `<synthetic>` の `assistant_usage` のみ | 0 | 0 |
+| なし | `startup` → `session_end` | 1 | 0 |
+| `startup` → `resume` | `assistant_usage` など、`session_start` / `session_end` 以外の event がある | 1 | 0 |
+| `startup` → `resume` | なし | 0 | 0 |
+
+period 内の `session_start` だけに絞らない理由: period より前に始まり period 内に
+`assistant_usage` がある session は `session_breakdown` に出るため、`total_sessions` から
+漏れると件数が食い違う。この定義では `session_breakdown` に出る session は必ず `total_sessions` に含まれる。
+
+`session_end` を除く理由: 放置していた session を閉じただけで、その period の件数が
+増えてしまうため。`session_end` だけの session は `session_breakdown` にも出ない。
+
+`<synthetic>` を除く理由: API を呼んでおらず、`session_breakdown` でも応答として数えないため (Issue #149)。
+
+### 他の panel の件数との関係
+
+- `compact_density.histogram` の合計は、`period=all` の `total_sessions` と一致する。
+  histogram は常に全期間なので、period を指定すると一致しない
+- `session_breakdown` の行数は `total_sessions` 以下になる。`assistant_usage` の無い session を
+  除外し、`TOP_N_SESSIONS` 件で打ち切るため
+
 ## `session_breakdown` (Issue #99 / v0.8.0〜)
 
 session 単位の token / cost / model 内訳 / service_tier / skill 件数 /
@@ -848,17 +956,25 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
   `subagent_*` event (subagent_count 算出用)。`build_dashboard_data` は
   **`period_events_raw` 経由**で渡す (= `assistant_usage` は
   `_filter_usage_events` の対象外)
+- `model` が `<synthetic>` の `assistant_usage` は、`models` / `tokens` / `estimated_cost_usd` /
+  `service_tier_breakdown` のどれにも入れない (Issue #149、`analyzer.cost.is_model_usage()`)。
+  以下、本節の `assistant_usage` は `<synthetic>` を除いたものを指す
 - `started_at`: `session_start.timestamp` (ISO 8601 UTC `+00:00`)。`session_start`
   を持たない orphan session は配列に含めない
 - `ended_at` / `duration_seconds`: `session_end` 不在の active session では
   両方とも `null` (= UI 側「進行中」pill の trigger)
 - `models`: `{model_name: assistant_usage event 数}`。1 session 内の `/model`
-  切替も per-message 単位で正しく count される
-- `tokens`: 4 dimension の session 内合計 (`int`)
+  切替も per-message 単位で正しく count される。key は raw model 名のままで、UI は family で
+  表示する (`fable` は Mythos を含む)
+- `tokens`: 4 dimension の session 内合計 (`int`)。`cache_creation` は 5m + 1h の
+  合計で、TTL 内訳は出力しない
 - `estimated_cost_usd`: model 別 rate 適用 → reduce 合算 (=
   `analyzer.cost.calculate_session_cost()`)。**実測 token × 価格表掛け算による
   参考値** で、価格改定で過去値も動く (`docs/reference/cost-calculation-design.md`
-  §4)。4 桁丸め (USD 0.0001 = 1/100 セント)
+  §4)。4 桁丸め (USD 0.0001 = 1/100 セント)。
+  cache write は `cache_creation_1h_tokens` 分を 1h 単価、残りを 5m 単価で計算する
+  (内訳の無い event は全量 5m 単価)。
+  単価は event ごとに `model`・prompt の長さ・`speed` で決まる (下記「価格表」)
 - `service_tier_breakdown`: `{tier_name: assistant_usage event 数}`。
   `service_tier` 欠損 / null の event は **breakdown に出さない** (real value
   のみ集計、real-world data quirks をそのまま見せる)
@@ -876,8 +992,15 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 ### 価格表 / 未知 model fallback
 
 - 価格表 (per-1M-token rate) は `analyzer.cost.MODEL_PRICING` に pin
-  (出典は同 module docstring 参照 — 2026-05-06 時点
+  (出典は同 module docstring 参照 — 2026-12-24 時点
   `https://platform.claude.com/docs/en/about-claude/pricing` から verbatim)
+- **長い prompt** (Issue #151): `input_tokens + cache_read_tokens + cache_creation_tokens` が
+  100,000 を超える event は、`LONG_PROMPT_PRICING` にある model (Haiku 5.5 のみ) なら output を含む
+  全単価をその表から取る。ちょうど 100,000 は通常の単価。session の合計では判定しない
+- **fast mode** (Issue #151): `speed` が `"fast"` の event は、`FAST_MODE_PRICING` にある model
+  (Fable 5.2 / Mythos 5.2 / Opus 5.6 / 5.5 / 5) なら全単価をその表から取る。
+  **表に無い model の `"fast"` は standard として計算する** (割増額が分からないため)。
+  `speed` の欠損、`null`、未知の値も standard とする
 - 未知 model は **Sonnet 4.6 fallback** で計算 (silent、UI を毒さない)
 - date-suffix 付き ID (`claude-haiku-4-5-20251001` 等) は token-boundary prefix
   match で base price 解決 (`claude-opus-4` $15 と `claude-opus-4-5` $5 の 3x
@@ -886,8 +1009,9 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 ### period 連動 (Issue #85)
 
 - period="7d" / "30d" / "90d" / "all" に応じて **rolling window で切られた
-  events から集計**。cutoff 外の `session_start` を持つ session は
-  `session_breakdown` から消える
+  events から集計**。period 内に `assistant_usage` の無い session は
+  `session_breakdown` から消える。`session_start` が cutoff より前でも、
+  period 内に `assistant_usage` があれば残る
 - drift guard: `tests/test_dashboard_sessions_api.py::TestSessionBreakdown::test_session_breakdown_period_split`
 
 ### Active session の disposition
@@ -899,14 +1023,15 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 
 - `assistant_usage` event を 1 件も持たない session (= 起動直後 `/exit` /
   builtin command のみで終了 / session_start 直後の abort) は
-  **session_breakdown 配列から除外** する
+  **session_breakdown 配列から除外** する。`<synthetic>` しか持たない session (= 最初の応答が
+  API エラーだった場合など) も同じ (Issue #149)。どちらも `total_sessions` には含まれる
+  (`period` 指定時は上記「period 指定時の数え方」に従う)
 - 除外は `aggregate_session_breakdown` 内で row pool 構築時に行うので、
   `/api/data` / `export_html` / live SSE / `build_demo_fixture.py` /
   `build_surface_fixture.py` の **すべての消費者に透過に効く**
 - footer / header の `total_sessions` (= `session_stats.total_sessions`) は
-  **unfilter 観測総数** であり empty session も含む。これは別経路 (raw
-  events から `session_start` event を直接 count) で、本除外の影響を
-  受けない
+  **観測総数** であり empty session も含む。これは別経路
+  (`analyzer.session.count_sessions`) で、本除外の影響を受けない
 - period 適用との合成: period filter 後の `period_events` 上で
   `assistant_usage` 0 件なら除外される (= 「period 内の意味あるアクティ
   ビティ」が exclusion の単位)。session_start が pre-cutoff、in-period に
@@ -941,13 +1066,17 @@ messages × cost の二軸 distribution を返す。
 
 - 入力: `period_events_raw` (= `session_breakdown` と同じ period 適用済 events)
 - filter: `event_type == "assistant_usage"` のみ。`session_start` / `skill_tool` /
-  `subagent_start` 等は除外
+  `subagent_start` 等は除外。`model` が `<synthetic>` の event も除外し、`messages` /
+  `cost_usd` / 両方の total (= 割合の分母) に入れない (Issue #149)
 - family rollup: 各 event の `model` を `analyzer.cost.infer_model_family()` で
   family 文字列に解決 (substring match `fable` → `opus` → `haiku` → `sonnet` の優先順、
-  未知 model は sonnet fallback)。client 側の `inferModelFamily`
-  (`45_renderers_sessions.js`) と semantics を 1:1 一致
-- per-event cost: `analyzer.cost.calculate_message_cost(model, in, out, cr, cc)`
-  と同じ rate 表 (= 価格表 drift しない)
+  未知 model は sonnet fallback、`<synthetic>` は `None`)。client 側の `inferModelFamily`
+  (`45_renderers_sessions.js`) と semantics を 1:1 一致させ、両方を同じ入力表
+  (`tests/_model_family_cases.py`) でテストする
+- **`fable` は Mythos を含む** (Issue #149)。単価が同世代の Fable と同じで、提供先も限られるため、
+  独立した family にしない
+- per-event cost: `analyzer.cost.calculate_event_cost(event)`。`session_breakdown` と
+  同じ関数を使う (= 価格表 drift しない)
 - 各 family の `messages` / `cost_usd` を sum、`messages_pct` / `cost_pct` は
   total に対する比率 (server 側で **丸めない**、UI 側で `Math.round(pct*100)`)
 - `cost_usd` / `cost_total` は 4 桁丸め (`session_breakdown.estimated_cost_usd`
@@ -979,7 +1108,8 @@ family 数が 0〜3 でも `families` は **必ず 4 行** (未出現 family は
 
 raw model 名は output に出さない (= family のみ rollup 出力)。未知 model は
 `infer_model_family` の最後の `return "sonnet"` で sonnet 行に集計、cost は
-`calculate_message_cost` の `DEFAULT_PRICING` (sonnet-4-6) で推計。
+`calculate_message_cost` の `DEFAULT_PRICING` (sonnet-4-6) で推計。`<synthetic>` は未知 model
+ではなく、モデルではない値として集計から除く。
 
 ### Period 連動
 

@@ -15,15 +15,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyzer.hot_append import append_event  # noqa: E402
+from analyzer.builtin_commands import BUILTIN_COMMANDS  # noqa: E402
+from analyzer.hot_append import append_derived_event, append_event  # noqa: E402
+from analyzer.slash_command import (  # noqa: E402
+    COMMAND_EVENT,
+    PAIR_EVENT,
+    build_pair,
+    find_unpaired_record,
+)
 
 _DEFAULT_PATH = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
-
-BUILTIN_COMMANDS = frozenset([
-    "/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-    "/model", "/resume", "/context", "/skills", "/hooks", "/fast",
-])
 
 _COMMAND_NAME_RE = re.compile(r"<command-name>(/\S+)</command-name>")
 
@@ -96,26 +98,26 @@ def _handle_post_tool_use_failure(data: dict) -> None:
 
 _SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][\w\-]*")
 
-DEDUP_WINDOW_SECONDS = 5
-_DEDUP_TAIL_BYTES = 16384
+# submit と expansion の間に別 session の Stop が assistant_usage をまとめて追記する。
+# 16 KiB では足りない (実データの 1 回分は最大約 270 KB)。
+_PAIRING_TAIL_BYTES = 512 * 1024
 
 
-def _read_recent_events_tail() -> list[dict]:
+def _read_recent_slash_events() -> list[dict]:
     if not DATA_FILE.exists():
         return []
     try:
         with DATA_FILE.open("rb") as f:
             f.seek(0, 2)
             size = f.tell()
-            seek_pos = max(0, size - _DEDUP_TAIL_BYTES)
+            seek_pos = max(0, size - _PAIRING_TAIL_BYTES)
             f.seek(seek_pos)
             tail = f.read().decode("utf-8", errors="ignore")
     except OSError:
         return []
     events = []
     for line in tail.splitlines():
-        line = line.strip()
-        if not line:
+        if COMMAND_EVENT not in line and PAIR_EVENT not in line:
             continue
         try:
             events.append(json.loads(line))
@@ -124,31 +126,24 @@ def _read_recent_events_tail() -> list[dict]:
     return events
 
 
-def _is_recent_duplicate_slash_command(session_id: str, command: str) -> bool:
-    """submit ハンドラから呼ばれる dedup 判定。
-    UserPromptExpansion 由来 (source != "submit") のレコードに対してのみ重複と判定する。
-    submit 連打は別個の操作として両方記録するため、source=="submit" のレコードはマッチしない。
-    過去フォーマット (source 欄なし) は expansion 由来とみなして従来挙動を維持。"""
-    now = datetime.now(timezone.utc)
-    for ev in reversed(_read_recent_events_tail()):
-        if ev.get("event_type") != "user_slash_command":
-            continue
-        if ev.get("session_id") != session_id:
-            continue
-        if ev.get("skill") != command:
-            continue
-        if ev.get("source") == "submit":
-            continue
-        ts_str = ev.get("timestamp")
-        if not ts_str:
-            continue
-        try:
-            ev_ts = datetime.fromisoformat(ts_str)
-        except ValueError:
-            continue
-        if abs((now - ev_ts).total_seconds()) <= DEDUP_WINDOW_SECONDS:
-            return True
-    return False
+def _pair_or_keep(event: dict) -> dict:
+    recorded = find_unpaired_record(event, _read_recent_slash_events())
+    return build_pair(event, recorded) if recorded else event
+
+
+def _record_slash_command(command: str, source: str, data: dict) -> None:
+    event = {
+        "event_type": COMMAND_EVENT,
+        "skill": command,
+        "args": "",
+        "source": source,
+        "project": _project_from_cwd(data.get("cwd", "")),
+        "session_id": data.get("session_id", ""),
+        "timestamp": _now_iso(),
+    }
+    if data.get("prompt_id"):
+        event["prompt_id"] = data["prompt_id"]
+    append_derived_event(DATA_FILE, event, _pair_or_keep)
 
 
 def _handle_user_prompt_expansion(data: dict) -> None:
@@ -160,16 +155,7 @@ def _handle_user_prompt_expansion(data: dict) -> None:
     command = raw_name if raw_name.startswith("/") else "/" + raw_name
     if command in BUILTIN_COMMANDS:
         return
-    event = {
-        "event_type": "user_slash_command",
-        "skill": command,
-        "args": "",
-        "source": "expansion",
-        "project": _project_from_cwd(data.get("cwd", "")),
-        "session_id": data.get("session_id", ""),
-        "timestamp": _now_iso(),
-    }
-    append_event(DATA_FILE, event)
+    _record_slash_command(command, "expansion", data)
 
 
 def _handle_user_prompt_submit(data: dict) -> None:
@@ -185,19 +171,7 @@ def _handle_user_prompt_submit(data: dict) -> None:
         command = token
     if command in BUILTIN_COMMANDS:
         return
-    session_id = data.get("session_id", "")
-    if _is_recent_duplicate_slash_command(session_id, command):
-        return
-    event = {
-        "event_type": "user_slash_command",
-        "skill": command,
-        "args": "",
-        "source": "submit",
-        "project": _project_from_cwd(data.get("cwd", "")),
-        "session_id": session_id,
-        "timestamp": _now_iso(),
-    }
-    append_event(DATA_FILE, event)
+    _record_slash_command(command, "submit", data)
 
 
 def main() -> None:
