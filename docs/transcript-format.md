@@ -109,9 +109,10 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 - `block.name == "Skill"` で判別
 - `input.skill` がスキル名、`input.args` がオプション引数
 
-### 3. アシスタントによる Subagent 起動（`PostToolUse(Task)`）
+### 3. アシスタントによる Subagent 起動（`PostToolUse(Agent)`）
 
-アシスタントが `Task` ツール（Subagent）を使ったとき、`tool_use` ブロックのツール名が `"Task"` になる。
+アシスタントが `Agent` ツール（Subagent）を使ったとき、`tool_use` ブロックのツール名が `"Agent"` になる。
+v2.1.63 で `Task` から改名されたので、古い transcript では `"Task"` になる。
 
 ```json
 {
@@ -121,7 +122,7 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
     "content": [
       {
         "type": "tool_use",
-        "name": "Task",
+        "name": "Agent",
         "input": {
           "subagent_type": "Explore",
           "description": "Explore controller patterns",
@@ -134,7 +135,7 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 }
 ```
 
-- `block.name == "Task"` で判別（`"Agent"` ではない）
+- `block.name` が `"Agent"` か `"Task"` で判別
 - `input.subagent_type` がエージェント種別（`Explore`, `Plan`, `general-purpose` など）
 - `input.run_in_background` でバックグラウンド実行かどうかがわかる
 
@@ -179,7 +180,7 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 | `SessionStart` / `SessionEnd` | セッション境界 | `hooks/record_session.py` |
 | `PreCompact` / `PostCompact` | コンテキスト圧縮境界 | `hooks/record_session.py` |
 | `Notification` | idle / 確認待ち等 | `hooks/record_session.py` |
-| `InstructionsLoaded` | CLAUDE.md / memory / skill 等のロード | `hooks/record_session.py` |
+| `InstructionsLoaded` | CLAUDE.md / `.claude/rules/*.md` / AGENTS.md のロード | `hooks/record_session.py` |
 | `Stop` | 停止時の transcript ↔ usage 整合性チェック | `hooks/verify_session.py` |
 
 収集されたイベントは `~/.claude/transcript-analyzer/usage.jsonl` に追記される（`USAGE_JSONL` 環境変数で差し替え可）。
@@ -306,7 +307,7 @@ transcript では同じ内容が `toolUseResult` に入る。
 |-----------|----|------|
 | `source` | string | `SessionStart` の開始方法。`startup` / `resume` / `clear` / `compact` / `fork` |
 | `model` | string | 使用モデル ID |
-| `agent_type` | string | サブエージェントとして起動した場合のみ |
+| `agent_type` | string | `claude --agent <name>` で起動したときの agent 名（`SessionStart`） |
 | `reason` | string | `SessionEnd` の終了理由。`clear` / `resume` / `logout` / `prompt_input_exit` / `other` |
 
 > `resume` / `compact` の `SessionStart` は元の `session_id` のまま発火する。session 数を行数で数えないこと
@@ -322,19 +323,23 @@ transcript では同じ内容が `toolUseResult` に入る。
 
 | フィールド | 型 | 説明 |
 |-----------|----|------|
-| `notification_type` | string | `permission` / `permission_prompt` / `idle` / `idle_prompt` 等 |
+| `notification_type` | string | `permission_prompt` / `idle_prompt` / `auth_success` 等。全種類は [公式の表](https://code.claude.com/docs/en/hooks#notification) を参照 |
 
-> 集計側 (`dashboard/server.py` / `reports/summary.py`) では `permission` と `permission_prompt` を同一視して
-> permission_prompt_count に加算する（公式仕様の短縮形と過去実装の値ゆれを吸収）。
+> 集計側 (`dashboard/server.py` / `reports/summary.py`) は `permission_prompt` を
+> permission_prompt_count に加算する。`permission` は公式仕様に無いが、過去の記録のために同じに数える。
+>
+> `permission_prompt` は、承認依頼に約 6 秒答えないと発火する。すぐ答えた依頼は記録に残らない。
 
 ### `InstructionsLoaded`
 
 | フィールド | 型 | 説明 |
 |-----------|----|------|
 | `file_path` | string | ロードされたファイル |
-| `memory_type` | string | `user` / `project` / `skill` 等 |
-| `load_reason` | string | `session_start` / `glob_match` 等 |
+| `memory_type` | string | `User` / `Project` / `Local` / `Managed` |
+| `load_reason` | string | `session_start` / `nested_traversal` / `path_glob_match` / `include` / `compact` |
 | `globs` / `trigger_file_path` / `parent_file_path` | any | オプションのコンテキスト情報 |
+
+> v2.1.346 から、Claude が `AGENTS.md` を直接読んだときにも発火する。
 
 ---
 

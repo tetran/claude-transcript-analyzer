@@ -87,14 +87,14 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:30:05+00:00"}
 
 // Notification（idle, 確認待ち等）
-// notification_type は `permission` / `permission_prompt` / `idle` / `idle_prompt` 等が観測される。
-// 集計側 (dashboard / summary) は `permission` と `permission_prompt` を同一視してカウント。
-{"event_type": "notification", "notification_type": "idle",
+// notification_type は hook の値をそのまま記録する。`permission_prompt` / `idle_prompt` / `auth_success` など。
+// 集計側 (dashboard / summary) は `permission_prompt` と `permission` を同じに数える (`permission` は公式仕様に無い)。
+{"event_type": "notification", "notification_type": "idle_prompt",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:45:00+00:00"}
 
-// InstructionsLoaded（CLAUDE.md / memory / skill 等のロード）
+// InstructionsLoaded（CLAUDE.md / .claude/rules/*.md / AGENTS.md のロード）
 {"event_type": "instructions_loaded", "file_path": "/path/to/CLAUDE.md",
- "memory_type": "project", "load_reason": "session_start",
+ "memory_type": "Project", "load_reason": "session_start",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:00:01+00:00"}
 
 // assistant message ごとの token + model 観測（Stop / SessionEnd hook で main / per-subagent transcript から抽出）
