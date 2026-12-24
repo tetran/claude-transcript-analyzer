@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Iterator, NamedTuple
 
 from analyzer.hot_append import append_selected_events
+from analyzer.usage_log import Position, parse_events, read_later_lines, read_lines
 
 _DEFAULT_PATH = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
@@ -146,20 +147,6 @@ def _extract_assistant_usage(
         yield ev
 
 
-def _parse_events(lines: list[bytes], event_types: frozenset[str]) -> Iterator[dict]:
-    markers = tuple(f'"{event_type}"'.encode() for event_type in event_types)
-    for line in lines:
-        # 全行の JSON parse は大きな usage.jsonl で遅いので、対象の種別を含む行だけ parse する
-        if not any(marker in line for marker in markers):
-            continue
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(ev, dict) and ev.get("event_type") in event_types:
-            yield ev
-
-
 def _message_key(ev: dict) -> tuple[str, str]:
     return (ev.get("session_id") or "", ev.get("message_id") or "")
 
@@ -175,7 +162,7 @@ _AGENT_ID_EVENT_TYPES = frozenset(
 
 def _message_keys(lines: list[bytes]) -> set[tuple[str, str]]:
     return {
-        key for key in map(_message_key, _parse_events(lines, _USAGE_EVENT_TYPES)) if all(key)
+        key for key in map(_message_key, parse_events(lines, _USAGE_EVENT_TYPES)) if all(key)
     }
 
 
@@ -186,7 +173,7 @@ def _valid_agent_ids(lines: list[bytes], session_id: str) -> set[str]:
     """
     return {
         ev["subagent_id"]
-        for ev in _parse_events(lines, _AGENT_ID_EVENT_TYPES)
+        for ev in parse_events(lines, _AGENT_ID_EVENT_TYPES)
         if ev.get("session_id") == session_id and ev.get("subagent_id") and ev.get("subagent_type")
     }
 
@@ -207,37 +194,17 @@ class _Snapshot(NamedTuple):
 
     message_keys: set[tuple[str, str]]
     valid_agent_ids: set[str]
-    inode: int | None  # file がまだ無ければ None
-    offset: int  # 最後に読んだ完全な行の直後
+    position: Position
 
 
 def _read_snapshot(data_file: Path, session_id: str) -> _Snapshot:
-    try:
-        with data_file.open("rb") as f:
-            inode = os.fstat(f.fileno()).st_ino
-            content = f.read()
-    except OSError:
-        return _Snapshot(set(), set(), None, 0)
-    # lock 無しで読むので、末尾は他の hook が書きかけの行かもしれない
-    offset = content.rfind(b"\n") + 1
-    lines = content[:offset].split(b"\n")
-    return _Snapshot(_message_keys(lines), _valid_agent_ids(lines, session_id), inode, offset)
+    lines, position = read_lines(data_file)
+    return _Snapshot(_message_keys(lines), _valid_agent_ids(lines, session_id), position)
 
 
 def _message_keys_added_since(data_file: Path, snapshot: _Snapshot) -> set[tuple[str, str]]:
-    """snapshot より後に記録された message の key。追記と同じ排他 lock の中で呼ぶ。
-
-    lock を短くするため、増えた分だけを読む。archive は file を差し替え、rescan の
-    --overwrite は短く書き直すので、そのときは位置が意味を持たず、全体を読み直す。
-    """
-    try:
-        with data_file.open("rb") as f:
-            stat = os.fstat(f.fileno())
-            if stat.st_ino == snapshot.inode and stat.st_size >= snapshot.offset:
-                f.seek(snapshot.offset)
-            return _message_keys(f.read().split(b"\n"))
-    except OSError:
-        return set()
+    """snapshot より後に記録された message の key。追記と同じ排他 lock の中で呼ぶ。"""
+    return _message_keys(read_later_lines(data_file, snapshot.position).lines)
 
 
 extract_assistant_usage = _extract_assistant_usage
