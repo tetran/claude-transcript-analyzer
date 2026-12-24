@@ -19,10 +19,10 @@
   (period 不変)。
 - 不正値 / 空値 / 不在 → `"all"` に fallback (lenient: 400 を返さない)。
 - 三段 pair-straddling filter: timestamp 第一段 cut 後、`subagent_start ↔ subagent_lifecycle_start` の
-  `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内 sibling、および
+  sibling (同じ agent ID。ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内)、および
   `subagent_start ↔ subagent_stop` の paired 直近を再 include する。これは
   `analyzer.subagent._pair_invocations_with_stops` の `start_ts <= stop_ts < next_start_ts`
-  pairing semantics を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
+  pairing semantics (旧 event。ID があれば ID で対応付ける) を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
   period boundary 跨ぎで silent drift しないことを保証するため。
 
 ### Period 適用 scope (14 field)
@@ -105,7 +105,7 @@
 #### `subagent_kinds_total: int`
 
 - 集計式: `len(aggregate_subagent_metrics(events))`
-- = invocation 単位 dedup (`subagent_start` + `subagent_lifecycle_start` を `INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 秒以内ペアで 1 invocation 化) 後の unique subagent type 数
+- = invocation 単位 dedup (`subagent_start` + `subagent_lifecycle_start` を同じ agent ID で、ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 秒以内ペアで 1 invocation 化) 後の unique subagent type 数
 - 同 type の複数 invocation は **1 kind** としてカウント (= type-level dedup)
 - drift guard は `test_subagent_kinds_total_matches_aggregate_subagents_when_below_cap`
 - empty events では `0`
