@@ -53,6 +53,31 @@ def _assistant_rec(msg_id: str, ts: str = "2026-05-01T10:00:00.000Z",
     }
 
 
+AGENT_ID = "ad0bcda7e68431379"
+TOOL_USE_ID = "toolu_01ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def _agent_result_row(session_id: str, cwd: str, ts: str, tool_use_id: str, agent_id: str) -> dict:
+    """Agent tool の結果行。tool_use_id と agentId を結ぶ唯一の行。"""
+    return {
+        "type": "user",
+        "sessionId": session_id,
+        "cwd": cwd,
+        "timestamp": ts,
+        "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": tool_use_id, "content": "..."},
+        ]},
+        "toolUseResult": {"isAsync": True, "status": "async_launched", "agentId": agent_id},
+    }
+
+
+def _write_agent_meta(sa_file: Path, agent_type: str | None, spawn_depth: int = 1) -> None:
+    meta = {"description": "...", "spawnDepth": spawn_depth, "toolUseId": TOOL_USE_ID}
+    if agent_type is not None:
+        meta["agentType"] = agent_type
+    sa_file.with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
 def _task_block(subagent_type: str, tool_use_id: str) -> dict:
     return {
         "type": "tool_use",
@@ -163,71 +188,58 @@ class TestRescanBackfill:
         assert len(au) == 1
         assert au[0]["message_id"] == "msg_ok"
 
-    def test_per_subagent_transcript_backfilled_with_subagent_source(self, tmp_path):
-        transcripts_dir = tmp_path / "projects"
-        proj_dir = transcripts_dir / "-Users-foo-myproj"
-        session_file = proj_dir / "sess1.jsonl"
+    def _rescan_subagent(self, tmp_path, *, launch_type=None, meta=()):
+        """subagent transcript を 1 件持つ session を rescan し、拾った message_id を返す。
 
-        # main transcript: 1 Task block (subagent_type="Explore", id="agent-A")
-        _write_jsonl(session_file, [
-            _assistant_row_with_blocks(
-                "sess1", "/Users/foo/myproj", "2026-05-01T10:00:00.000Z",
-                [_task_block("Explore", "agent-A")],
-            ),
-        ])
-        # per-subagent transcript
-        sa_file = proj_dir / "sess1" / "subagents" / "agent-agent-A.jsonl"
-        _write_jsonl(sa_file, [_assistant_rec("sa_msg1", "2026-05-01T10:01:00.000Z")])
-
-        usage_file = tmp_path / "usage.jsonl"
-        _run_rescan(transcripts_dir, usage_file)
-
-        au = _au_events(usage_file)
-        sa_events = [e for e in au if e["source"] == "subagent"]
-        assert len(sa_events) == 1
-        assert sa_events[0]["message_id"] == "sa_msg1"
-
-    def test_per_subagent_with_empty_subagent_type_skipped(self, tmp_path):
-        transcripts_dir = tmp_path / "projects"
-        proj_dir = transcripts_dir / "-Users-foo-myproj"
-        session_file = proj_dir / "sess1.jsonl"
-
-        # subagent_type="" → Issue #93 filter で除外
-        _write_jsonl(session_file, [
-            _assistant_row_with_blocks(
-                "sess1", "/Users/foo/myproj", "2026-05-01T10:00:00.000Z",
-                [_task_block("", "agent-B")],
-            ),
-        ])
-        sa_file = proj_dir / "sess1" / "subagents" / "agent-agent-B.jsonl"
-        _write_jsonl(sa_file, [_assistant_rec("sa_msg2", "2026-05-01T10:01:00.000Z")])
+        launch_type: main transcript の Agent 呼び出しの subagent_type。None なら呼び出し自体が無い。
+        meta: `_write_agent_meta` に渡す引数。空なら meta.json が無い。
+        """
+        proj_dir = tmp_path / "projects" / "-projects-myproj"
+        cwd = "/projects/myproj"
+        rows = [{"type": "user", "sessionId": "sess1", "cwd": cwd,
+                 "timestamp": "2026-05-01T09:59:00.000Z",
+                 "message": {"role": "user", "content": "hi"}}]
+        if launch_type is not None:
+            rows += [
+                _assistant_row_with_blocks("sess1", cwd, "2026-05-01T10:00:00.000Z",
+                                           [_task_block(launch_type, TOOL_USE_ID)]),
+                _agent_result_row("sess1", cwd, "2026-05-01T10:00:01.000Z", TOOL_USE_ID, AGENT_ID),
+            ]
+        _write_jsonl(proj_dir / "sess1.jsonl", rows)
+        sa_file = proj_dir / "sess1" / "subagents" / f"agent-{AGENT_ID}.jsonl"
+        _write_jsonl(sa_file, [_assistant_rec("sa_msg", "2026-05-01T10:01:00.000Z")])
+        if meta:
+            _write_agent_meta(sa_file, *meta)
 
         usage_file = tmp_path / "usage.jsonl"
-        _run_rescan(transcripts_dir, usage_file)
+        result = _run_rescan(tmp_path / "projects", usage_file)
+        assert result.returncode == 0, result.stderr
+        return [e["message_id"] for e in _au_events(usage_file) if e["source"] == "subagent"]
 
-        au = _au_events(usage_file)
-        assert all(e["source"] != "subagent" for e in au)
+    def test_subagent_matched_by_tool_result_agent_id(self, tmp_path):
+        assert self._rescan_subagent(tmp_path, launch_type="Explore") == ["sa_msg"]
 
-    def test_orphan_per_subagent_file_without_main_task_block_skipped(self, tmp_path):
-        transcripts_dir = tmp_path / "projects"
-        proj_dir = transcripts_dir / "-Users-foo-myproj"
-        session_file = proj_dir / "sess1.jsonl"
+    def test_subagent_matched_by_meta(self, tmp_path):
+        assert self._rescan_subagent(tmp_path, meta=("web-fetch",)) == ["sa_msg"]
 
-        # main transcript に Task block なし
-        _write_jsonl(session_file, [
-            {"type": "user", "sessionId": "sess1", "cwd": "/Users/foo/myproj",
-             "timestamp": "2026-05-01T10:00:00.000Z",
-             "message": {"role": "user", "content": "hi"}},
-        ])
-        # orphan per-subagent ファイル (main 側に対応 Task block なし)
-        sa_file = proj_dir / "sess1" / "subagents" / "agent-orphan-C.jsonl"
-        _write_jsonl(sa_file, [_assistant_rec("orphan_msg", "2026-05-01T10:01:00.000Z")])
+    def test_nested_subagent_absent_from_main_transcript(self, tmp_path):
+        assert self._rescan_subagent(tmp_path, meta=("Explore", 2)) == ["sa_msg"]
 
-        usage_file = tmp_path / "usage.jsonl"
-        _run_rescan(transcripts_dir, usage_file)
+    def test_type_omitted_at_launch_is_resolved_by_meta(self, tmp_path):
+        assert self._rescan_subagent(
+            tmp_path, launch_type="", meta=("general-purpose",)) == ["sa_msg"]
 
-        au = _au_events(usage_file)
-        assert all(e.get("source") != "subagent" for e in au)
+    def test_untyped_subagent_skipped(self, tmp_path):
+        assert self._rescan_subagent(tmp_path, launch_type="") == []
+
+    def test_untyped_meta_skipped(self, tmp_path):
+        assert self._rescan_subagent(tmp_path, meta=("",)) == []
+
+    def test_meta_without_type_skipped(self, tmp_path):
+        assert self._rescan_subagent(tmp_path, meta=(None,)) == []
+
+    def test_orphan_subagent_file_skipped(self, tmp_path):
+        assert self._rescan_subagent(tmp_path) == []
 
 
 # ---------------------------------------------------------------------------
