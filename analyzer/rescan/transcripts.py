@@ -14,6 +14,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from analyzer.builtin_commands import BUILTIN_COMMANDS
 from analyzer.rescan.assistant_usage import (
     extract_assistant_usage,
     agent_id_from_filename,
@@ -80,11 +81,6 @@ def write_events_with_dedup(
 
 _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_DATA_FILE)))
-
-BUILTIN_COMMANDS = frozenset([
-    "/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-    "/model", "/resume", "/context", "/skills", "/hooks", "/fast",
-])
 
 SUBAGENT_TOOL_NAMES = frozenset(["Task", "Agent"])
 
