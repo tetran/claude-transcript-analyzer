@@ -1,6 +1,11 @@
 """analyzer/builtin_commands.py — 利用状況として数えない Claude Code の組み込みコマンド (Issue #147)
 
-出典: https://code.claude.com/docs/en/commands の全行 (2026-12-24 時点)。
+出典 (2026-12-24 時点):
+- https://code.claude.com/docs/en/commands の全行と、説明文にある別名
+- 上の一覧に無い別名: /plugins と /marketplace は
+  https://code.claude.com/docs/en/plugins/cli-reference に記載がある。
+  別名は個別ページにだけ書かれることがあるので、更新時は
+  https://code.claude.com/docs/llms.txt の全ページを "alias" で検索する
 
 同梱の Skill / Workflow とその別名は、利用状況の対象なのでここに入れない。
 次の 3 つは一覧に **Skill** の印が無いが、説明文から同梱 Skill と分かるので同じ扱いにする。
@@ -38,6 +43,7 @@ _ALIASES = frozenset([
     "/continue",              # /resume
     "/cost", "/stats",        # /usage
     "/extra-usage",           # /usage-credits の旧名
+    "/marketplace", "/plugins",  # /plugin
     "/new", "/reset",         # /clear
     "/peers",                 # /list-agents
     "/quit",                  # /exit
