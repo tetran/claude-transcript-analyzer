@@ -101,6 +101,10 @@ def _parse_timestamp(ts: str) -> str:
         return ts
 
 
+def _optional(field: str, value: str | None) -> dict:
+    return {field: value} if value else {}
+
+
 def _extract_events_from_row(row: dict) -> list[dict]:
     row_type = row.get("type")
     session_id = row.get("sessionId", "")
@@ -132,19 +136,17 @@ def _extract_events_from_row(row: dict) -> list[dict]:
                         "project": project,
                         "session_id": session_id,
                         "timestamp": ts,
+                        **_optional("tool_use_id", block.get("id")),
                     })
                 elif name in SUBAGENT_TOOL_NAMES:
-                    ev: dict = {
+                    events.append({
                         "event_type": "subagent_start",
                         "subagent_type": inp.get("subagent_type", ""),
                         "project": project,
                         "session_id": session_id,
                         "timestamp": ts,
-                    }
-                    tool_use_id = block.get("id")
-                    if tool_use_id:
-                        ev["tool_use_id"] = tool_use_id
-                    events.append(ev)
+                        **_optional("tool_use_id", block.get("id")),
+                    })
 
     elif row_type == "user":
         content = row.get("message", {}).get("content", "")
@@ -160,6 +162,8 @@ def _extract_events_from_row(row: dict) -> list[dict]:
                         "project": project,
                         "session_id": session_id,
                         "timestamp": ts,
+                        # fork で写された行は、promptId だけが fork 先の値に書き換わる
+                        **_optional("prompt_id", row.get("turnPromptId") or row.get("promptId")),
                     })
 
     return events
