@@ -9,6 +9,8 @@ import pytest
 
 import analyzer.subagent as subagent
 from dashboard.aggregate import _filter_events_by_period, aggregate_permission_breakdowns
+from dashboard.api import build_dashboard_data
+from reports.summary import aggregate_subagent_stats
 
 _BASE = datetime(2026, 9, 1, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -77,9 +79,8 @@ class TestDuration:
         assert m["avg_duration_ms"] == (10_000 + 300_000) / 2
 
     def test_foreground_run_uses_reported_duration_once(self):
-        # SubagentStart は開始時、PostToolUse は完了時に届くので 1 秒窓では束ねられない
         events = [_lifecycle(0, "a"), _stop(60, "a"), _completed(60.2, "a", 59_500)]
-        assert _durations(events)[1:] == (1, 59_500)
+        assert _durations(events) == (1, 1, 59_500)
 
     def test_foreground_run_without_hooks_uses_reported_duration(self):
         # web-fetch は plugin の hook に SubagentStart / SubagentStop が届かない
@@ -108,11 +109,15 @@ class TestResumedAgent:
     def test_foreground_run_resumed_later(self):
         events = [_lifecycle(0, "a"), _stop(60, "a"), _completed(60.2, "a", 59_500),
                   _lifecycle(1000, "a"), _stop(1010, "a")]
-        assert _durations(events)[1:] == (2, (59_500 + 10_000) / 2)
+        assert _durations(events) == (2, 2, (59_500 + 10_000) / 2)
 
     def test_resumed_run_still_going_has_no_duration(self):
         events = [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"), _lifecycle(1000, "a")]
         assert _durations(events) == (2, 1, 30_000)
+
+    def test_missed_first_start_hook_does_not_merge_the_runs(self):
+        events = [_launched(0, "a"), _stop(30, "a"), _lifecycle(1000, "a"), _stop(1010, "a")]
+        assert _durations(events) == (2, 2, (30_000 + 10_000) / 2)
 
     def test_missed_stop_is_not_filled_by_a_later_run(self):
         events = [_lifecycle(0, "a"), _launched(0.01, "a"), _lifecycle(1000, "a"), _stop(1010, "a")]
@@ -132,6 +137,60 @@ class TestEventsWithoutId:
         assert m["avg_duration_ms"] == 10_000
 
 
+class TestInvocationIdentity:
+    """同じ agent id の開始と完了は、時間差に関係なく 1 件の invocation になる。"""
+
+    @pytest.mark.parametrize("seconds", [0.5, 1.5, 60, 7200])
+    def test_foreground_run_is_one_invocation(self, seconds):
+        events = [_lifecycle(0, "a"), _stop(seconds, "a"),
+                  _completed(seconds + 0.2, "a", seconds * 1000)]
+        assert _durations(events) == (1, 1, seconds * 1000)
+
+    @pytest.mark.parametrize("posted_at", [-3, -0.5, 0.01, 3])
+    def test_background_run_is_one_invocation_in_either_hook_order(self, posted_at):
+        events = [_lifecycle(0, "a"), _launched(posted_at, "a"), _stop(100, "a")]
+        assert _durations(events) == (1, 1, 100_000)
+
+    def test_different_agents_within_the_merge_window_stay_separate(self):
+        assert _durations([_lifecycle(0, "a"), _launched(0.1, "b")])[0] == 2
+
+    def test_nested_foreground_runs_of_the_same_type(self):
+        events = [_lifecycle(0, "parent"), _lifecycle(10, "child"), _stop(20, "child"),
+                  _completed(20.2, "child", 10_000), _stop(30, "parent"),
+                  _completed(30.2, "parent", 30_000)]
+        assert _durations(events) == (2, 2, 20_000)
+
+    def test_half_with_id_still_merges_with_a_half_without_id_by_time(self):
+        # teammate の起動は PostToolUse の tool_response に agentId が無い
+        events = [_lifecycle(0, "a"), _event("subagent_start", 0.1, ""), _stop(50, "a")]
+        assert _durations(events) == (1, 1, 50_000)
+
+    def test_rejected_launch_does_not_merge_with_another_agents_start(self):
+        rejected = _event("subagent_start", 0.1, "", success=False, launch_duration_ms=5)
+        m = subagent.aggregate_subagent_metrics([_lifecycle(0, "a"), rejected, _stop(50, "a")])["Explore"]
+        assert (m["count"], m["failure_count"], m["sample_count"]) == (2, 1, 1)
+
+
+_WITHOUT_IDS = {
+    "merged": ([_lifecycle(0, ""), _launched(0.5, "")], 1),
+    "foreground": ([_lifecycle(0, ""), _stop(60, "old"), _completed(60.2, "", 60_000)], 2),
+    "parallel": ([_lifecycle(0, ""), _lifecycle(0.01, ""),
+                  _launched(0.02, ""), _launched(0.03, "")], 3),
+}
+
+
+@pytest.mark.parametrize("events,expected", _WITHOUT_IDS.values(), ids=_WITHOUT_IDS.keys())
+class TestCountOfEventsWithoutId:
+    """旧 event の件数は従来の時間窓のまま変えない。"""
+
+    def test_window_based_count_is_kept(self, events, expected):
+        assert _durations(events)[0] == expected
+
+    def test_new_events_do_not_change_it(self, events, expected):
+        new = [_lifecycle(0.015, "a"), _stop(40, "a"), _completed(40.1, "a", 40_000)]
+        assert _durations(events + new)[0] == expected + 1
+
+
 _SCENARIOS = {
     "background": [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(220, "a")],
     "foreground": [_lifecycle(0, "a"), _stop(60, "a"), _completed(60.2, "a", 59_500)],
@@ -140,23 +199,31 @@ _SCENARIOS = {
     "resumed": [_lifecycle(0, "a"), _launched(0.01, "a"), _stop(30, "a"),
                 _lifecycle(1000, "a"), _stop(1010, "a")],
     "unfinished": [_launched(0, "a"), _lifecycle(5, "b")],
+    "mixed with old events": [_lifecycle(0, ""), _completed(60, "", 60_000), _lifecycle(100, "a"),
+                              _stop(160, "a"), _completed(160.2, "a", 60_000)],
 }
+_EXPECTED_COUNTS = {"background": 1, "foreground": 1, "parallel": 2, "resumed": 2,
+                    "unfinished": 2, "mixed with old events": 3}
 
 
-@pytest.mark.parametrize("events", _SCENARIOS.values(), ids=_SCENARIOS.keys())
-class TestInvocationCount:
-    def test_count_is_the_same_as_without_ids(self, events):
-        without_ids = [{k: v for k, v in ev.items() if k != "subagent_id"} for ev in events]
-        with_ids = subagent.aggregate_subagent_metrics(events)["Explore"]
-        assert with_ids["count"] == subagent.aggregate_subagent_metrics(without_ids)["Explore"]["count"]
-        assert with_ids["sample_count"] <= with_ids["count"]
+@pytest.mark.parametrize("name", _SCENARIOS)
+def test_every_consumer_reports_the_same_count(name):
+    """ranking / headline / daily trend / weekly trend / session / reports の件数一致。"""
+    events, count = _SCENARIOS[name], _EXPECTED_COUNTS[name]
+    assert subagent.aggregate_subagent_metrics(events)["Explore"]["count"] == count
+    assert len(subagent.usage_invocation_events(events)) == count
+    assert len(subagent.usage_invocation_intervals(events)) == count
+    assert sum(w["count"] for w in subagent.aggregate_subagent_failure_trend(events)) == count
+    assert subagent.session_subagent_counts(events) == {"s": count}
+    assert aggregate_subagent_stats(events)["Explore"]["count"] == count
 
-    def test_all_aggregators_agree(self, events):
-        count = subagent.aggregate_subagent_metrics(events)["Explore"]["count"]
-        assert len(subagent.usage_invocation_events(events)) == count
-        assert len(subagent.usage_invocation_intervals(events)) == count
-        assert len(subagent.invocation_records(events)) == count
-        assert subagent.session_subagent_counts(events) == {"s": count}
+    now = _BASE + timedelta(days=1)
+    for period in ("all", "7d"):
+        data = build_dashboard_data(events, period=period, now=now)
+        assert [r["count"] for r in data["subagent_ranking"]] == [count]
+        assert data["total_events"] == count
+        assert sum(d["count"] for d in data["daily_trend"]) == count
+        assert sum(p["count"] for p in data["project_breakdown"]) == count
 
 
 def test_parallel_launches_keep_both_durations():
@@ -208,3 +275,12 @@ def test_period_filter_keeps_only_the_recent_run_of_a_resumed_agent():
     kept = _filter_events_by_period(first + second, "7d", now=now)
     assert kept == second
     assert _durations(kept) == (1, 1, 10_000)
+
+
+def test_period_filter_counts_a_foreground_run_that_crosses_the_cutoff_once():
+    day = 86_400
+    events = [_lifecycle(0, "a"), _stop(200, "a"), _completed(200.2, "a", 200_000)]
+    now = _BASE + timedelta(seconds=7 * day + 100)
+    kept = _filter_events_by_period(events, "7d", now=now)
+    assert kept == events
+    assert _durations(kept) == (1, 1, 200_000)

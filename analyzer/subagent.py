@@ -5,7 +5,7 @@ dashboard/server.py と reports/summary.py の両方から利用される。
 import statistics
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 # subagent_start (PostToolUse 由来) と subagent_lifecycle_start (SubagentStart 由来) を
 # 同一 invocation とみなすための時間ウィンドウ。Claude Code は両 hook をほぼ同時に発火するため
@@ -27,8 +27,10 @@ def _epoch(ev: dict) -> float | None:
     return ts.timestamp() if ts is not None else None
 
 
-def _build_invocations(starts_sorted: list[dict], lifecycle_sorted: list[dict]) -> list[dict]:
-    """starts と lifecycle を timestamp 順にマージし、`INVOCATION_MERGE_WINDOW_SECONDS` 以内かつ
+def _merge_by_time(starts_sorted: list[dict], lifecycle_sorted: list[dict]) -> list[dict]:
+    """subagent_id の無い旧 event を invocation に束ねる。
+
+    starts と lifecycle を timestamp 順にマージし、`INVOCATION_MERGE_WINDOW_SECONDS` 以内かつ
     同じ source が未割当の隣接ペアを 1 invocation として束ねる。
 
     各 invocation は `{"start": ev?, "lifecycle": ev?}` を返す（どちらか必ず存在）。
@@ -85,23 +87,37 @@ def _reported_duration(start: dict | None) -> float | None:
     return float(duration) if isinstance(duration, (int, float)) else None
 
 
+def _run_index_of_start(runs: list[_AgentRun], start: dict, stops: list[dict]) -> int | None:
+    """PostToolUse が属する run の index。無ければ None。"""
+    posted = _epoch(start)
+    before = [i for i, run in enumerate(runs) if run.begin <= posted]
+    if before:
+        return before[-1]
+    if not runs or _reported_duration(start) is not None:
+        return None
+    # 非同期起動では両 hook がほぼ同時に走り、PostToolUse が先に記録されることがある。
+    # 間に stop があれば、最初の SubagentStart を取りこぼした後の再開なので別の run
+    stopped_between = any(posted <= _epoch(stop) < runs[0].begin for stop in stops)
+    return None if stopped_between else 0
+
+
 def _agent_runs(starts: list[dict], lifecycles: list[dict], stops: list[dict]) -> list[_AgentRun]:
     """同じ agent id の event 群を run に分ける。timestamp が不正な event は渡さないこと。
 
-    SubagentStart ごとに 1 run。どの SubagentStart にも属さない PostToolUse
-    (hook の取りこぼし) も 1 run とする。stop は直前に始まった run の終了とみなし、
-    同じ run への 2 件目以降は同じ hook の多重発火として捨てる。
+    SubagentStart ごとに 1 run。再開のたびに SubagentStart と SubagentStop が 1 組ずつ
+    発火し、PostToolUse は最初の 1 回だけなので、PostToolUse は時間差に関係なく直前の
+    SubagentStart の run に属する。どの run にも属さない PostToolUse (hook の取りこぼし) も
+    1 run とする。stop は直前に始まった run の終了とみなし、同じ run への 2 件目以降は
+    同じ hook の多重発火として捨てる。
     """
     runs = [_AgentRun(begin=_epoch(ev), lifecycle=ev) for ev in sorted(lifecycles, key=_epoch)]
     for start in sorted(starts, key=_epoch):
-        reported = _reported_duration(start)
-        # 非同期起動では両 hook がほぼ同時に走り、PostToolUse が先に記録されることがある
-        latest = _epoch(start) + (INVOCATION_MERGE_WINDOW_SECONDS if reported is None else 0.0)
-        owner = max((i for i, run in enumerate(runs) if run.begin <= latest), default=None)
+        owner = _run_index_of_start(runs, start, stops)
         if owner is not None and runs[owner].start is None:
             runs[owner] = runs[owner]._replace(start=start)
         else:
-            runs.append(_AgentRun(begin=_epoch(start) - (reported or 0.0) / 1000, start=start))
+            began = _epoch(start) - (_reported_duration(start) or 0.0) / 1000
+            runs.append(_AgentRun(begin=began, start=start))
             runs.sort(key=lambda run: run.begin)
     for stop in sorted(stops, key=_epoch):
         owner = max((i for i, run in enumerate(runs) if run.begin <= _epoch(stop)), default=None)
@@ -118,36 +134,67 @@ def _invocation_agent_ids(invocation: dict) -> set[str]:
     return {_agent_id(ev) for ev in invocation.values()} - {""}
 
 
-def _runs_in_bucket(invocations: list[dict], stops: list[dict]) -> list[_AgentRun]:
-    by_agent: dict[str, dict[str, list[dict]]] = {}
-    tagged = [(source, ev) for inv in invocations for source, ev in inv.items()]
-    for source, ev in tagged + [("stop", ev) for ev in stops]:
-        if _agent_id(ev) and _epoch(ev) is not None:
-            by_agent.setdefault(_agent_id(ev), {}).setdefault(source, []).append(ev)
-    return [
-        run
-        for evs in by_agent.values()
-        for run in _agent_runs(evs.get("start", []), evs.get("lifecycle", []), evs.get("stop", []))
-    ]
+def _runs_in_bucket(
+    starts: list[dict], lifecycles: list[dict], stops: list[dict]
+) -> list[_AgentRun]:
+    by_agent: dict[str, tuple[list, list, list]] = {}
+    for i, events in enumerate((starts, lifecycles, stops)):
+        for ev in events:
+            if _has_run(ev):
+                by_agent.setdefault(_agent_id(ev), ([], [], []))[i].append(ev)
+    return [run for evs in by_agent.values() for run in _agent_runs(*evs)]
 
 
-def _assign_runs(invocations: list[dict], runs: list[_AgentRun]) -> tuple[dict, dict]:
-    """run を invocation に割り当て、`(invocation index → stop を持つ run, 同 → 所要時間を持つ run)` を返す。
+def _has_run(ev: dict) -> bool:
+    return bool(_agent_id(ev)) and _epoch(ev) is not None
 
-    invocation の数は変えない。同期実行は SubagentStart と PostToolUse が別々の invocation に
-    なるため、1 run の所要時間を 2 回数えないよう片方だけに割り当てる。
+
+def _build_invocations(
+    starts_sorted: list[dict], lifecycle_sorted: list[dict], stops_sorted: list[dict]
+) -> list[dict]:
+    """1 バケットの event を invocation に束ねる。
+
+    subagent_id を持つ event は 1 run を 1 invocation とし (`_agent_runs`)、持たない旧 event は
+    時間窓で束ねる (`_merge_by_time`)。片方の hook にしか subagent_id が無い場合だけ、
+    両者を時間窓で合わせる。
+
+    各 invocation は `{"start": ev?, "lifecycle": ev?}` を返す（どちらか必ず存在）。
     """
+    invocations = _merge_by_time(
+        [ev for ev in starts_sorted if not _has_run(ev)],
+        [ev for ev in lifecycle_sorted if not _has_run(ev)],
+    )
+    for run in _runs_in_bucket(starts_sorted, lifecycle_sorted, stops_sorted):
+        halves = {"start": run.start, "lifecycle": run.lifecycle}
+        members = {source: ev for source, ev in halves.items() if ev is not None}
+        counterpart = next((i for i, inv in enumerate(invocations) if _completes(inv, members)), None)
+        if counterpart is None:
+            invocations.append(members)
+        else:
+            invocations[counterpart] = {**invocations[counterpart], **members}
+    return invocations
+
+
+def _completes(invocation: dict, members: dict) -> bool:
+    """subagent_id の無い片側だけの invocation が、run の欠けた片側に当たるか。"""
+    if len(invocation) != 1 or len(members) != 1 or invocation.keys() == members.keys():
+        return False
+    (other,), (member,) = invocation.values(), members.values()
+    # 起動の拒否では agent が生まれないので、SubagentStart と対にならない
+    if _agent_id(other) or other.get("success") is False or _epoch(other) is None:
+        return False
+    return abs(_epoch(other) - _epoch(member)) <= INVOCATION_MERGE_WINDOW_SECONDS
+
+
+def _runs_by_invocation(invocations: list[dict], stops: list[dict]) -> dict[int, _AgentRun]:
+    """invocation の index から run を引く表。subagent_id の無い invocation は含まない。"""
     index_by_event = {id(ev): i for i, inv in enumerate(invocations) for ev in inv.values()}
-    stop_runs: dict[int, _AgentRun] = {}
-    timed_runs: dict[int, _AgentRun] = {}
-    for run in sorted(runs, key=lambda r: r.start is None):
-        began = index_by_event.get(id(run.lifecycle))
-        posted = index_by_event.get(id(run.start))
-        for assigned, candidates in ((stop_runs, (began, posted)), (timed_runs, (posted, began))):
-            free = [i for i in candidates if i is not None and i not in assigned]
-            if free:
-                assigned[free[0]] = run
-    return stop_runs, timed_runs
+    runs = _runs_in_bucket(
+        [inv["start"] for inv in invocations if "start" in inv],
+        [inv["lifecycle"] for inv in invocations if "lifecycle" in inv],
+        stops,
+    )
+    return {index_by_event[id(run.lifecycle or run.start)]: run for run in runs}
 
 
 def subagent_invocation_interval(ev: dict) -> tuple[float, float]:
@@ -184,9 +231,7 @@ def subagent_invocation_interval(ev: dict) -> tuple[float, float]:
 def usage_invocation_events(events: list[dict]) -> list[dict]:
     """各 subagent invocation の代表イベントを 1 件ずつ返す。
 
-    `aggregate_subagent_metrics()` と同じ invocation 同定ロジック
-    （`(session_id, subagent_type)` バケット × `INVOCATION_MERGE_WINDOW_SECONDS` マージ）
-    を使い、各 invocation について `subagent_start` があればそれを、無ければ
+    `aggregate_subagent_metrics()` と同じ invocation 同定 (`_iter_buckets`) を使い、各 invocation について `subagent_start` があればそれを、無ければ
     `subagent_lifecycle_start` を採用する。元イベントの timestamp / project / subagent_type を
     そのまま保持するので、daily_trend / project_breakdown 集計の入力に使える。
 
@@ -194,30 +239,11 @@ def usage_invocation_events(events: list[dict]) -> list[dict]:
     project_breakdown) を集計するときに、aggregate_subagent_metrics の count と
     必ず一致する dedup 済みイベント列を得るためのヘルパー。
     """
-    starts_by_key: dict = {}
-    lifecycle_by_key: dict = {}
-    for ev in events:
-        et = ev.get("event_type")
-        name = ev.get("subagent_type", "")
-        if not name:
-            # メインスレッド停止時の SubagentStop hook 誤発火を構造的に除外
-            # (Issue #100 / #93)。本 helper は subagent_start / subagent_lifecycle_start
-            # のみ iterate するので subagent_stop の dedup 対象は無く、filter のみ適用。
-            continue
-        session = ev.get("session_id", "")
-        key = (session, name)
-        if et == "subagent_start":
-            starts_by_key.setdefault(key, []).append(ev)
-        elif et == "subagent_lifecycle_start":
-            lifecycle_by_key.setdefault(key, []).append(ev)
-
-    result: list[dict] = []
-    for key in set(starts_by_key) | set(lifecycle_by_key):
-        starts_sorted = sorted(starts_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
-        lifecycle_sorted = sorted(lifecycle_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
-        for inv in _build_invocations(starts_sorted, lifecycle_sorted):
-            result.append(inv.get("start") or inv["lifecycle"])
-    return result
+    return [
+        inv.get("start") or inv["lifecycle"]
+        for _, _, invocations, _ in _iter_buckets(events)
+        for inv in invocations
+    ]
 
 
 def usage_invocation_intervals(events: list[dict]) -> list[tuple[float, float, dict]]:
@@ -239,19 +265,14 @@ def usage_invocation_intervals(events: list[dict]) -> list[tuple[float, float, d
     返り値: `[(start_epoch, end_epoch, rep_ev), ...]`。timestamp parse 失敗の
     invocation は (0.0, 0.0, rep_ev) で出すので caller 側で除外する。
     """
-    starts_by_key, stops_by_key, lifecycle_by_key = _bucket_events(events)
     result: list[tuple[float, float, dict]] = []
-    for key in set(starts_by_key) | set(lifecycle_by_key):
-        starts_sorted = sorted(starts_by_key.get(key, []), key=_ts_key)
-        lifecycle_sorted = sorted(lifecycle_by_key.get(key, []), key=_ts_key)
-        stops_sorted = sorted(stops_by_key.get(key, []), key=_ts_key)
-        invocations = _build_invocations(starts_sorted, lifecycle_sorted)
-        _, timed_runs = _assign_runs(invocations, _runs_in_bucket(invocations, stops_sorted))
+    for _, _, invocations, stops_sorted in _iter_buckets(events):
+        runs = _runs_by_invocation(invocations, stops_sorted)
         pairs = _pair_invocations_with_stops(invocations, stops_sorted)
         for i, (inv, stop) in enumerate(pairs):
             rep = inv.get("start") or inv["lifecycle"]
-            if i in timed_runs:
-                result.append((*timed_runs[i].interval(), rep))
+            if i in runs:
+                result.append((*runs[i].interval(), rep))
                 continue
             # rep に duration_ms が無いとき paired stop の duration_ms を fallback。
             # これで lifecycle-only invocation も interval 長さを保てる。
@@ -341,6 +362,22 @@ def _bucket_events(events: list[dict]) -> tuple[dict, dict, dict]:
     return starts_by_key, stops_by_key, lifecycle_by_key
 
 
+def _iter_buckets(events: list[dict]) -> Iterator[tuple[str, str, list[dict], list[dict]]]:
+    """バケットごとに `(session_id, subagent_type, invocations, 時刻順の stops)` を返す。
+
+    件数を出す集計はすべてこれを通し、invocation の同定がずれないようにする。
+    """
+    starts_by_key, stops_by_key, lifecycle_by_key = _bucket_events(events)
+    for key in set(starts_by_key) | set(lifecycle_by_key):
+        stops_sorted = sorted(stops_by_key.get(key, []), key=_ts_key)
+        invocations = _build_invocations(
+            sorted(starts_by_key.get(key, []), key=_ts_key),
+            sorted(lifecycle_by_key.get(key, []), key=_ts_key),
+            stops_sorted,
+        )
+        yield (*key, invocations, stops_sorted)
+
+
 def _invocation_duration(start: dict | None, stop: dict | None) -> float | None:
     """subagent_id の無い invocation の duration: stop.duration_ms 優先、無ければ start.duration_ms。"""
     for ev in (stop, start):
@@ -362,13 +399,13 @@ def _pair_invocations_with_stops(
     """
     identified = [bool(_invocation_agent_ids(inv)) for inv in invocations]
     known_ids = set().union(*(_invocation_agent_ids(inv) for inv in invocations))
-    stop_runs, _ = _assign_runs(invocations, _runs_in_bucket(invocations, stops_sorted))
+    runs = _runs_by_invocation(invocations, stops_sorted)
     by_time = iter(_pair_by_time(
         [inv for inv, has_id in zip(invocations, identified) if not has_id],
         [stop for stop in stops_sorted if _agent_id(stop) not in known_ids],
     ))
     return [
-        (inv, stop_runs[i].stop if i in stop_runs else None) if has_id else next(by_time)
+        (inv, runs[i].stop if i in runs else None) if has_id else next(by_time)
         for i, (inv, has_id) in enumerate(zip(invocations, identified))
     ]
 
@@ -448,7 +485,7 @@ def _process_bucket(
     """
     failures = 0
     durations: list[float] = []
-    _, timed_runs = _assign_runs(invocations, _runs_in_bucket(invocations, stops_sorted))
+    runs = _runs_by_invocation(invocations, stops_sorted)
     for i, (inv, stop) in enumerate(_pair_invocations_with_stops(invocations, stops_sorted)):
         start = inv.get("start")
         start_failed = bool(start) and start.get("success") is False
@@ -456,7 +493,7 @@ def _process_bucket(
         if start_failed or stop_failed:
             failures += 1
         if _invocation_agent_ids(inv):
-            inv_duration = timed_runs[i].duration_ms() if i in timed_runs else None
+            inv_duration = runs[i].duration_ms() if i in runs else None
         else:
             inv_duration = _invocation_duration(start, stop)
         if inv_duration is not None:
@@ -466,21 +503,6 @@ def _process_bucket(
 
 def _ts_key(ev: dict) -> str:
     return ev.get("timestamp", "")
-
-
-def _aggregate_bucket(
-    key: tuple, starts_by_key: dict, stops_by_key: dict, lifecycle_by_key: dict
-) -> tuple[str, int, int, list[float]]:
-    """1 バケット分の (name, n_invocations, failures, durations) を返す。"""
-    _, name = key
-    invocations = _build_invocations(
-        sorted(starts_by_key.get(key, []), key=_ts_key),
-        sorted(lifecycle_by_key.get(key, []), key=_ts_key),
-    )
-    failures, durations = _process_bucket(
-        invocations, sorted(stops_by_key.get(key, []), key=_ts_key)
-    )
-    return name, len(invocations), failures, durations
 
 
 def _percentiles(durations: list[float]) -> tuple[float | None, float | None, float | None]:
@@ -576,14 +598,8 @@ def invocation_records(events: list[dict]) -> list[dict]:
     用途: 週次 trend (`aggregate_subagent_failure_trend`) の入力など、invocation 単位
     時系列が必要な集計のための共通 helper (Issue #60 / B3)。
     """
-    starts_by_key, stops_by_key, lifecycle_by_key = _bucket_events(events)
     result: list[dict] = []
-    for key in set(starts_by_key) | set(lifecycle_by_key):
-        _, name = key
-        starts_sorted = sorted(starts_by_key.get(key, []), key=_ts_key)
-        lifecycle_sorted = sorted(lifecycle_by_key.get(key, []), key=_ts_key)
-        invocations = _build_invocations(starts_sorted, lifecycle_sorted)
-        stops_sorted = sorted(stops_by_key.get(key, []), key=_ts_key)
+    for _, name, invocations, stops_sorted in _iter_buckets(events):
         result.extend(_bucket_invocation_records(invocations, stops_sorted, name))
     return result
 
@@ -663,13 +679,8 @@ def session_subagent_counts(events: list[dict]) -> dict[str, int]:
     返却: `{session_id: count}`。invocation を持たない session は dict に
     現れない (= 0 件は欠損として扱う)。
     """
-    starts_by_key, _stops_by_key, lifecycle_by_key = _bucket_events(events)
     counts: Counter = Counter()
-    for key in set(starts_by_key) | set(lifecycle_by_key):
-        session_id, _name = key
-        starts_sorted = sorted(starts_by_key.get(key, []), key=_ts_key)
-        lifecycle_sorted = sorted(lifecycle_by_key.get(key, []), key=_ts_key)
-        invocations = _build_invocations(starts_sorted, lifecycle_sorted)
+    for session_id, _, invocations, _ in _iter_buckets(events):
         counts[session_id] += len(invocations)
     return dict(counts)
 
@@ -678,12 +689,13 @@ def aggregate_subagent_metrics(events: list[dict]) -> dict[str, dict]:
     """subagent イベント列を invocation 単位でペアリングし、集計メトリクスを返す。
 
     invocation の同定:
-      `(session_id, subagent_type)` でグルーピングし、各バケット内で subagent_start (PostToolUse 由来)
-      と subagent_lifecycle_start (SubagentStart 由来) を timestamp 順にマージ。
+      `(session_id, subagent_type)` でグルーピングする。subagent_id を持つ event は、同じ ID の
+      開始と完了を時間差に関係なく 1 件にまとめ、再開された agent は実行ごとに 1 件とする。
+      subagent_id の無い旧 event は、各バケット内で subagent_start (PostToolUse 由来) と
+      subagent_lifecycle_start (SubagentStart 由来) を timestamp 順にマージ。
       `INVOCATION_MERGE_WINDOW_SECONDS` 以内に発火した「異なる source」は同一 invocation の重複扱い、
       それ以上離れていれば別 invocation。これにより両 hook 並列発火・lifecycle のみ・PostToolUse のみ・
       flaky の混在いずれも正しく invocation 数を出せる。
-      subagent_id は件数の同定には使わない (Issue #137 は対応付けだけを変え、件数を変えない)。
 
     failure 判定:
       各 invocation について `start.success=False OR stop.success=False` のとき 1 failure。
@@ -699,16 +711,12 @@ def aggregate_subagent_metrics(events: list[dict]) -> dict[str, dict]:
     返却フォーマット:
       {name: {"count": int, "failure_count": int, "failure_rate": float, "avg_duration_ms": float|None}}
     """
-    starts_by_key, stops_by_key, lifecycle_by_key = _bucket_events(events)
-
     type_count: Counter = Counter()
     failure_counter: Counter = Counter()
     invocation_durations: dict[str, list[float]] = {}
-    for key in set(starts_by_key) | set(lifecycle_by_key):
-        name, n_inv, failures, durations = _aggregate_bucket(
-            key, starts_by_key, stops_by_key, lifecycle_by_key
-        )
-        type_count[name] += n_inv
+    for _, name, invocations, stops_sorted in _iter_buckets(events):
+        failures, durations = _process_bucket(invocations, stops_sorted)
+        type_count[name] += len(invocations)
         failure_counter[name] += failures
         if durations:
             invocation_durations.setdefault(name, []).extend(durations)

@@ -104,7 +104,7 @@ def _filter_events_by_period(
         starts_sorted = sorted(starts_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
         lifecycle_sorted = sorted(lifecycle_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
         stops_sorted = sorted(stops_by_key.get(key, []), key=lambda e: e.get("timestamp", ""))
-        invocations = _build_invocations(starts_sorted, lifecycle_sorted)
+        invocations = _build_invocations(starts_sorted, lifecycle_sorted, stops_sorted)
         for inv, paired_stop in _pair_invocations_with_stops(invocations, stops_sorted):
             members: list[int] = []
             for source_ev in (inv.get("start"), inv.get("lifecycle")):
