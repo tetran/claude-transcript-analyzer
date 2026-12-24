@@ -340,7 +340,7 @@ per-subagent transcript の収集は **Issue #93 で確定した `subagent_type 
 
 `claude-fable-5[1m]` / `claude-opus-4-7[1m]` のような `[1m]` 付き model ID は
 1M context window 利用のマーカーであり**別モデルではない**。`[1m]` 形は
-`_get_pricing` の `-` boundary prefix match に乗らない (`"claude-fable-5[1m]"` は
+`_resolve_pricing_key` の `-` boundary prefix match に乗らない (`"claude-fable-5[1m]"` は
 `"claude-fable-5-"` で始まらない) ため、lookup 冒頭で `model.split("[", 1)[0]` により
 suffix を落として base model に解決する。
 
