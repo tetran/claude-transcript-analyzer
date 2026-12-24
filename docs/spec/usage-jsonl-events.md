@@ -147,7 +147,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
   | `completed` (同期実行) | `duration_ms` = `totalDurationMs` (無ければ payload の `duration_ms`) |
   | `async_launched` / `teammate_spawned` など | `launch_duration_ms` = payload の `duration_ms` |
   | status 無し (古い版) | `duration_ms` = payload の `duration_ms` |
-  | PostToolUseFailure | `launch_duration_ms` = payload の `duration_ms` |
+  | PostToolUseFailure | `launch_duration_ms` = payload の `duration_ms`。同期実行の途中で失敗した場合は、失敗までの実行時間が入る |
 
 - 本 field の導入前に記録された event は `subagent_id` を持たず、非同期起動でも `duration_ms` に
   起動処理の時間が入っている。補正はしない。

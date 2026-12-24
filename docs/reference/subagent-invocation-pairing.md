@@ -45,7 +45,9 @@ agent 1 つを 1 件とする案は採らない。理由は次の 3 つ。
 ### 片方の hook にしか ID が無い場合
 
 teammate の起動などで PostToolUse に `agentId` が無いときは、次節の時間窓で SubagentStart と合わせる。
-起動の拒否 (`success: false`) は agent が生まれていないので、SubagentStart とは合わせない。
+失敗の event (`success: false`) は SubagentStart と合わせない。ほとんどは agent が生まれる前の起動の失敗だからである。
+同期実行の subagent が文章を出力する前に API エラーで終わった場合は、SubagentStart も届いているので 2 件になる
+(`docs/spec/dashboard-api.md` の「既知の制限」)。
 
 ## Invocation 同定 (旧 event) — `(session, type)` バケット内の timestamp 順マージ
 
