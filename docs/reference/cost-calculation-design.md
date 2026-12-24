@@ -327,6 +327,14 @@ per-subagent transcript の収集は **Issue #93 で確定した `subagent_type 
     「input の 1/10 固定」は成り立たないため、input から導出せず単価を直接持つ
   - 既存 model にも 1h write 単価を追加した。公式表から消えた 3.x は、同ページの
     倍率規則 (base input の 2x) から算出
+- **2026-12-24 追加 pin (Issue #151)**: 条件付きの単価 (input / output / cache read / 5m write / 1h write)
+  - Haiku 5.5 (prompt 100K token 超): $0.50 / $2.50 / $0.05 / $0.625 / $1。出典は同 URL
+  - fast mode の input / output の出典は、同 URL の「Fast mode pricing」と
+    `https://platform.claude.com/docs/en/build-with-claude/fast-mode` の「Pricing」。公式表に cache の列は
+    無く、cache は model ごとの倍率を fast の input 単価に掛けて算出した
+    - Fable 5.2 / Mythos 5.2: $16 / $80 / $0.40 / $20 / $32
+    - Opus 5.6 / 5.5: $8 / $40 / $0.40 / $10 / $16
+    - Opus 5: $10 / $50 / $1 / $12.50 / $20
 
 ### `[1m]` context-window suffix の正規化 (Issue #128)
 
@@ -349,8 +357,17 @@ suffix を落として base model に解決する。
   transcript の `cache_creation.ephemeral_1h_input_tokens` を `cache_creation_1h_tokens`
   として記録し、1h 分を 1h 単価で計算するようにした。内訳の無い event (導入前の記録を
   含む) は TTL を判別できないため 5m 単価のままで、過去データの補完はしない
-- **Haiku 5.5 の 100K 超料金は未適用**: prompt が 100,000 token を超える request は
-  全単価が 5 倍になるが、常に 100K 以下の単価で計算する (該当 message は過小計上)
+- **Haiku 5.5 の長い prompt は別の単価で計算 (Issue #151)**: prompt (input + cache read +
+  cache write) が 100,000 token を超える message は、output を含む全単価を `LONG_PROMPT_PRICING` から取る。
+  ちょうど 100,000 は安い方。必要な token 数は以前から記録しているため、**過去の表示も上がる** (§4 trade-off どおり)
+- **fast mode は `speed` を見て計算 (Issue #151)**: transcript の `usage.speed` を記録し、`"fast"` なら
+  `FAST_MODE_PRICING` の単価を使う
+  - 表に無い model で `"fast"` が記録されていた場合は **standard の単価で計算する**。公式には非対応の model への
+    request はエラーになるので、起きるのは新しい model が増えて表の更新が遅れたとき。割増額を推測すると
+    誤りに気づけないため、推測の倍率は掛けない (該当 message は過小計上)
+  - 導入前の event は `speed` を持たず、standard として計算する。過去データの補完はしない
+  - Microsoft Foundry は `speed` ではなく `-fast` で終わる model ID で fast mode を指定する。この ID は
+    未対応で、`speed` に `"fast"` が無ければ元の model の standard 単価になる
 - **`inference_geo` の 1.1x multiplier 未適用**: data-residency 機能 (US-only routing)
   使用時 +10% だが、global routing が default のため大半は影響なし。`assistant_usage.inference_geo`
   には raw 値が記録される (集計表示は将来 issue)
@@ -372,7 +389,7 @@ suffix を落として base model に解決する。
 
 ## 関連 spec / reference
 
-- 移植実装時に追記する spec: `docs/spec/usage-jsonl-events.md`（新 `assistant_usage` event の schema、`service_tier` / `inference_geo` / `source` 含む）
+- 移植実装時に追記する spec: `docs/spec/usage-jsonl-events.md`（新 `assistant_usage` event の schema、`service_tier` / `inference_geo` / `speed` / `source` 含む）
 - 関連する既存 reference: `docs/reference/storage.md`（JSONL primary 規律と整合させる）
 - 集計ロジックの宿先: `analyzer/subagent.py` と並ぶ位置に `analyzer/cost.py` を置く想定
 - 全体 plan: `docs/plans/session-page-cost-estimation.md`

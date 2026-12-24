@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 import analyzer.cost  # noqa: E402
 from analyzer.cost import (  # noqa: E402
     DEFAULT_PRICING,
+    FAST_MODE_PRICING,
     MODEL_PRICING,
     TOP_N_SESSIONS,
     ModelPricing,
@@ -326,12 +327,13 @@ class TestCurrentModelPricing(unittest.TestCase):
     }
 
     def test_each_dimension_priced_at_official_rate(self):
+        # Haiku 5.5 は 100K 超で単価が変わるため、境界以下の 100K token で確かめる
         for model, rates in self.EXPECTED.items():
             for i, rate in enumerate(rates):
                 tokens = [0, 0, 0, 0]
-                tokens[i] = 1_000_000
+                tokens[i] = 100_000
                 with self.subTest(model=model, dimension=i):
-                    self.assertEqual(calculate_message_cost(model, *tokens), rate)
+                    self.assertAlmostEqual(calculate_message_cost(model, *tokens), rate / 10)
 
     def test_suffixed_ids_resolve_to_same_pricing(self):
         # `claude-opus-5` 等の短い prefix に吸われず longest match が勝つこと
@@ -361,8 +363,8 @@ class TestCacheCreation1hPricing(unittest.TestCase):
     def test_1h_rate_matches_official_table(self):
         for model, rate in self.EXPECTED_1H.items():
             with self.subTest(model=model):
-                self.assertEqual(
-                    calculate_message_cost(model, 0, 0, 0, 1_000_000, 1_000_000), rate)
+                self.assertAlmostEqual(
+                    calculate_message_cost(model, 0, 0, 0, 100_000, 100_000), rate / 10)
 
     def test_every_registered_model_has_double_input_1h_rate(self):
         # 公式表から消えた 3.x も含め、転記ミスを倍率規則で検出する
@@ -383,21 +385,8 @@ class TestCacheCreation1hPricing(unittest.TestCase):
 class TestCacheCreation1hAcrossAggregators(unittest.TestCase):
     """全ての cost 集計経路が 1h 内訳を反映し、互いに一致すること (Issue #139)。"""
 
-    @staticmethod
-    def _costs(usage_event):
-        events = [
-            {"event_type": "session_start", "session_id": "s1", "project": "p",
-             "timestamp": "2026-12-01T10:00:00+00:00"},
-            usage_event,
-        ]
-        return {
-            "session_cost": calculate_session_cost(events),
-            "session_breakdown": aggregate_session_breakdown(events)[0]["estimated_cost_usd"],
-            "model_distribution": aggregate_model_distribution(events)["cost_total"],
-        }
-
     def _assert_all(self, usage_event, expected):
-        for path, cost in self._costs(usage_event).items():
+        for path, cost in _cost_by_aggregator(usage_event).items():
             with self.subTest(path=path):
                 self.assertEqual(cost, expected)
 
@@ -413,6 +402,153 @@ class TestCacheCreation1hAcrossAggregators(unittest.TestCase):
 
     def test_null_breakdown_priced_as_5m(self):
         self._assert_all(self._event(cache_creation_1h_tokens=None), 5.0)
+
+
+def _cost_by_aggregator(*usage_events):
+    """同じ events を、cost を出す全ての集計経路に通した結果。"""
+    events = [
+        {"event_type": "session_start", "session_id": "s1", "project": "p",
+         "timestamp": "2026-12-01T10:00:00+00:00"},
+        *usage_events,
+    ]
+    return {
+        "session_cost": calculate_session_cost(events),
+        "session_breakdown": aggregate_session_breakdown(events)[0]["estimated_cost_usd"],
+        "model_distribution": aggregate_model_distribution(events)["cost_total"],
+    }
+
+
+class TestHaiku55LongPromptPricing(unittest.TestCase):
+    """Issue #151: Haiku 5.5 は prompt が 100,000 token を超えると全単価が変わる (2026-12-24 公式確認)。"""
+
+    def test_exactly_threshold_uses_lower_rates(self):
+        # input 100k × $0.10 + output 1M × $0.50
+        self.assertEqual(
+            calculate_message_cost("claude-haiku-5-5", 100_000, 1_000_000, 0, 0), 0.51)
+
+    def test_over_threshold_uses_higher_rates_for_every_token_type(self):
+        # (input, output, cache_read, cache_creation, うち 1h) → 公式表の「over 100,000 tokens」行
+        cases = {
+            "input": ((1_000_000, 0, 0, 0, 0), 0.50),
+            "output": ((100_001, 1_000_000, 0, 0, 0), 2.55),  # input 分 $0.05 を含む
+            "cache_read": ((0, 0, 1_000_000, 0, 0), 0.05),
+            "cache_write_5m": ((0, 0, 0, 1_000_000, 0), 0.625),
+            "cache_write_1h": ((0, 0, 0, 1_000_000, 1_000_000), 1.00),
+        }
+        for name, (tokens, expected) in cases.items():
+            with self.subTest(token_type=name):
+                self.assertEqual(calculate_message_cost("claude-haiku-5-5", *tokens), expected)
+
+    def test_prompt_length_sums_input_and_cache_tokens(self):
+        # 合計 100,000 は安い方: 0.004 + 0.0004 + 0.0025 (+ output 0.5)
+        self.assertEqual(
+            calculate_message_cost("claude-haiku-5-5", 40_000, 1_000_000, 40_000, 20_000), 0.5069)
+        # どれか 1 token 増えて合計 100,001 になると高い方: 0.02 + 0.002 + 0.0125 (+ output 2.5)
+        for tokens in ((40_001, 40_000, 20_000), (40_000, 40_001, 20_000), (40_000, 40_000, 20_001)):
+            with self.subTest(tokens=tokens):
+                in_t, cr_t, cc_t = tokens
+                self.assertEqual(
+                    calculate_message_cost("claude-haiku-5-5", in_t, 1_000_000, cr_t, cc_t), 2.5345)
+
+    def test_1h_tokens_are_not_counted_twice_in_prompt_length(self):
+        # cache write 60,000 は 1h 分を含む合計なので、prompt は 60,000
+        self.assertEqual(
+            calculate_message_cost("claude-haiku-5-5", 0, 0, 0, 60_000, 60_000), 0.012)
+
+    def test_output_tokens_do_not_count_toward_prompt_length(self):
+        self.assertEqual(calculate_message_cost("claude-haiku-5-5", 0, 1_000_000, 0, 0), 0.5)
+
+    def test_suffixed_id_uses_higher_rates(self):
+        for model in ("claude-haiku-5-5-20261201", "claude-haiku-5-5[1m]"):
+            with self.subTest(model=model):
+                self.assertEqual(calculate_message_cost(model, 1_000_000, 0, 0, 0), 0.5)
+
+    def test_judged_per_message_not_per_session(self):
+        # 60k × 2 件は合計では 100k を超えるが、どちらの message も超えていない
+        events = [
+            _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-haiku-5-5", 60_000, 0, msg_id=m)
+            for m in ("m1", "m2")
+        ]
+        for path, cost in _cost_by_aggregator(*events).items():
+            with self.subTest(path=path):
+                self.assertEqual(cost, 0.012)
+
+    def test_applied_in_every_aggregator(self):
+        event = _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-haiku-5-5", 0, 0, cr=1_000_000)
+        for path, cost in _cost_by_aggregator(event).items():
+            with self.subTest(path=path):
+                self.assertEqual(cost, 0.05)
+
+
+class TestFastModePricing(unittest.TestCase):
+    """Issue #151: speed=fast の単価 (2026-12-24 公式確認)。cache の倍率は fast の input 単価に掛かる。"""
+
+    # (input, output, cache_read, 5m cache write, 1h cache write)
+    EXPECTED = {
+        "claude-fable-5-2":  (16.00, 80.00, 0.40, 20.00, 32.00),
+        "claude-mythos-5-2": (16.00, 80.00, 0.40, 20.00, 32.00),
+        "claude-opus-5-6":   (8.00,  40.00, 0.40, 10.00, 16.00),
+        "claude-opus-5-5":   (8.00,  40.00, 0.40, 10.00, 16.00),
+        "claude-opus-5":     (10.00, 50.00, 1.00, 12.50, 20.00),
+    }
+
+    ONE_MILLION_OF_EACH = (
+        (1_000_000, 0, 0, 0, 0),
+        (0, 1_000_000, 0, 0, 0),
+        (0, 0, 1_000_000, 0, 0),
+        (0, 0, 0, 1_000_000, 0),
+        (0, 0, 0, 1_000_000, 1_000_000),
+    )
+
+    def test_each_token_type_priced_at_fast_rate(self):
+        for model, rates in self.EXPECTED.items():
+            for tokens, rate in zip(self.ONE_MILLION_OF_EACH, rates):
+                with self.subTest(model=model, tokens=tokens):
+                    self.assertEqual(calculate_message_cost(model, *tokens, speed="fast"), rate)
+
+    def test_cache_multipliers_match_standard_rates(self):
+        # 転記ミスを「cache の倍率は standard と同じ」という規則で検出する
+        for model, fast in FAST_MODE_PRICING.items():
+            standard = MODEL_PRICING[model]
+            for field in ("cache_read", "cache_creation", "cache_creation_1h"):
+                with self.subTest(model=model, field=field):
+                    self.assertAlmostEqual(
+                        getattr(fast, field) / fast.input, getattr(standard, field) / standard.input)
+
+    def test_only_officially_listed_models_have_fast_rates(self):
+        self.assertEqual(set(FAST_MODE_PRICING), set(self.EXPECTED))
+
+    def test_suffixed_id_uses_fast_rates(self):
+        for model in ("claude-opus-5-6[1m]", "claude-opus-5-6-20261201"):
+            with self.subTest(model=model):
+                self.assertEqual(calculate_message_cost(model, 1_000_000, 0, 0, 0, speed="fast"), 8.0)
+
+    def test_unlisted_model_priced_as_standard(self):
+        for model in ("claude-opus-4-8", "claude-fable-5-1", "claude-sonnet-5-6",
+                      "claude-haiku-5-5", "claude-future-99-x"):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    calculate_message_cost(model, 1_000_000, 1_000_000, 0, 0, speed="fast"),
+                    calculate_message_cost(model, 1_000_000, 1_000_000, 0, 0))
+
+    def test_applied_in_every_aggregator(self):
+        event = _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-opus-5-6",
+                    0, 0, cc=1_000_000) | {"cache_creation_1h_tokens": 700_000, "speed": "fast"}
+        # 5m 300k × $10 + 1h 700k × $16
+        for path, cost in _cost_by_aggregator(event).items():
+            with self.subTest(path=path):
+                self.assertEqual(cost, 14.2)
+
+    def test_other_speed_values_priced_as_standard(self):
+        base = _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-opus-5-6", 1_000_000, 0)
+        events = [base] + [
+            base | {"speed": speed}
+            for speed in ("standard", None, "", "turbo", "FAST", 1, ["fast"], {"mode": "fast"})
+        ]
+        for event in events:
+            for path, cost in _cost_by_aggregator(event).items():
+                with self.subTest(speed=event.get("speed", "<missing>"), path=path):
+                    self.assertEqual(cost, 4.0)
 
 
 class TestUnknownModelFallback(unittest.TestCase):

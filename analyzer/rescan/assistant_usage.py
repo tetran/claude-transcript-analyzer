@@ -82,6 +82,12 @@ def _cache_creation_1h_tokens(usage: dict) -> int | None:
     return tokens if type(tokens) is int else None
 
 
+def _speed(usage: dict) -> str | None:
+    """`usage.speed`。未知の文字列はそのまま残し、文字列以外は None (= 未観測) とする。"""
+    speed = usage.get("speed")
+    return speed if isinstance(speed, str) else None
+
+
 def _extract_assistant_usage(
     transcript_path: Path,
     *,
@@ -144,6 +150,7 @@ def _extract_assistant_usage(
             "message_id": msg_id,
             "service_tier": usage.get("service_tier"),
             "inference_geo": usage.get("inference_geo"),
+            "speed": _speed(usage),
             "source": source,
         }
         yield ev

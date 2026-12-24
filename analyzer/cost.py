@@ -20,6 +20,7 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
 0.1x / 0.05x / 0.025x と異なるため、input からの導出はせず単価を直接持つ。
 1h cache_creation 列も同日に追加。公式表から消えた 3.x の行だけは、同ページの
 倍率規則 (1h cache write = base input の 2x) から算出した値。
+Haiku 5.5 の「prompt 100K 超」の行も 2026-12-24 に同 URL から pin (Issue #151)。
 
 | Model              | 公式 model ID prefix     | input | output | cache_read | 5m cache_creation | 1h cache_creation |
 |--------------------|--------------------------|-------|--------|------------|-------------------|-------------------|
@@ -44,7 +45,8 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
 | Claude Sonnet 4.6  | `claude-sonnet-4-6`      | $3    | $15    | $0.30      | $3.75             | $6                |
 | Claude Sonnet 4.5  | `claude-sonnet-4-5`      | $3    | $15    | $0.30      | $3.75             | $6                |
 | Claude Sonnet 4    | `claude-sonnet-4`        | $3    | $15    | $0.30      | $3.75             | $6                |
-| Claude Haiku 5.5   | `claude-haiku-5-5`       | $0.10 | $0.50  | $0.01      | $0.125            | $0.20             |
+| Claude Haiku 5.5 (prompt 100K 以下) | `claude-haiku-5-5` | $0.10 | $0.50 | $0.01 | $0.125        | $0.20             |
+| Claude Haiku 5.5 (prompt 100K 超)   | `claude-haiku-5-5` | $0.50 | $2.50 | $0.05 | $0.625        | $1                |
 | Claude Haiku 4.5   | `claude-haiku-4-5`       | $1    | $5     | $0.10      | $1.25             | $2                |
 | Claude Sonnet 3.7  | `claude-3-7-sonnet`      | $3    | $15    | $0.30      | $3.75             | $6                |
 | Claude Sonnet 3.5  | `claude-3-5-sonnet`      | $3    | $15    | $0.30      | $3.75             | $6                |
@@ -58,19 +60,45 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
 両方の convention をそのまま受ける (`_get_pricing` の longest-prefix logic で
 正しい model に hit する)。codex review Round 2 / P2 で指摘されたため pin。
 
+## prompt の長さで変わる単価 (Issue #151)
+
+Haiku 5.5 は prompt が 100,000 token を超える request で、output を含む全単価が変わる。
+ちょうど 100,000 は安い方。prompt の長さは input + cache read + cache write の合計で、
+request (= message) ごとに判定する。出典は上記 URL の「Long context pricing」(2026-12-24 確認)。
+
+## fast mode の単価 (Issue #151)
+
+`assistant_usage.speed` が `"fast"` の message に適用する。input / output は 2026-12-24 に次の 2 ページで確認した:
+  https://platform.claude.com/docs/en/about-claude/pricing (Fast mode pricing)
+  https://platform.claude.com/docs/en/build-with-claude/fast-mode (Pricing)
+公式表に cache の列は無い。「Prompt caching multipliers apply on top of fast mode prices」に従い、
+model ごとの cache 倍率を fast の input 単価に掛けた値を持つ。
+
+| Model             | input | output | cache_read     | 5m cache_creation (1.25x) | 1h cache_creation (2x) |
+|-------------------|-------|--------|----------------|---------------------------|------------------------|
+| Claude Fable 5.2  | $16   | $80    | $0.40 (0.025x) | $20                       | $32                    |
+| Claude Mythos 5.2 | $16   | $80    | $0.40 (0.025x) | $20                       | $32                    |
+| Claude Opus 5.6   | $8    | $40    | $0.40 (0.05x)  | $10                       | $16                    |
+| Claude Opus 5.5   | $8    | $40    | $0.40 (0.05x)  | $10                       | $16                    |
+| Claude Opus 5     | $10   | $50    | $1 (0.1x)      | $12.50                    | $20                    |
+
+表に無い model で `"fast"` が記録されていた場合は、割増額が分からないため standard の単価で計算する。
+
 ## 既知 limitation (cost-calculation-design.md §10 / 設計判断)
 
 - **TTL 内訳の無い event は 5m 単価**: cache write は 5m (1.25x base) と 1h (2x base) で
   単価が異なる。`assistant_usage.cache_creation_1h_tokens` があれば 1h 分を 1h 単価で
   計算するが、記録前の既存 event (key 欠損) と内訳の無い transcript 由来の event (null) は
   TTL を判別できないため全量を 5m 単価とする。1h を使っていた期間は過小計上になる (Issue #139)。
+- **`speed` の無い event は standard 単価**: 記録前の既存 event は fast mode だったかを
+  判別できない。fast mode を使っていた期間は過小計上になる (Issue #151)。
+- **Microsoft Foundry の fast mode は未対応**: `speed` ではなく `-fast` で終わる model ID
+  (`claude-opus-5-5-fast` など) で指定する。`speed` に `"fast"` が記録されなければ、
+  prefix match で元の model の standard 単価になる。
 - **`inference_geo` の 1.1x multiplier 未適用**: data-residency 機能 (US-only routing)
   使用時 +10% だが、global routing が default のため大半は影響なし。本 module は
   applied として扱わない (= silent under-estimate になる data-residency ユーザーは
   少数前提)。`assistant_usage.inference_geo` には raw 値が記録される。
-- **Haiku 5.5 の 100K 超料金は未適用**: Haiku 5.5 は prompt が 100,000 token を超える
-  request で全単価が 5 倍になるが、本 module は常に 100K 以下の単価を使う。
-  該当 message は過小計上になる。
 - **Sonnet 4.6 fallback**: 未知 model は Sonnet 4.6 rate で計算 (cost-calculation-design.md
   §2 の中央値プロキシ規律)。新 model 登場で UI が壊れない / panel が空にならない安全側設計。
 - **値の "参考性"**: cost は実測 token × 価格表掛け算による参考値。価格改定で
@@ -127,7 +155,7 @@ MODEL_PRICING: dict[str, ModelPricing] = {
     "claude-sonnet-4-6": ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75, cache_creation_1h=6.00),
     "claude-sonnet-4-5": ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75, cache_creation_1h=6.00),
     "claude-sonnet-4":   ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75, cache_creation_1h=6.00),
-    # Haiku 5.5 はプロンプト長で料金が変わる唯一の model。100K token 以下の単価のみを持つ (Issue #139)。
+    # prompt が 100K token 以下のときの単価。超えたときは LONG_PROMPT_PRICING
     "claude-haiku-5-5":  ModelPricing(input=0.10,  output=0.50,  cache_read=0.01, cache_creation=0.125, cache_creation_1h=0.20),
     "claude-haiku-4-5":  ModelPricing(input=1.00,  output=5.00,  cache_read=0.10, cache_creation=1.25, cache_creation_1h=2.00),
     # Claude 3.x: naming convention は `claude-{version}-{model}-{date}` で 4.x と逆順 (codex review Round 2 / P2)。
@@ -141,9 +169,27 @@ MODEL_PRICING: dict[str, ModelPricing] = {
 
 DEFAULT_PRICING: ModelPricing = MODEL_PRICING["claude-sonnet-4-6"]
 
+# prompt がこの token 数を「超えた」message に LONG_PROMPT_PRICING を適用する
+LONG_PROMPT_THRESHOLD_TOKENS = 100_000
 
-def _get_pricing(model: str) -> ModelPricing:
-    """model ID → ModelPricing (suffix 正規化 + longest-prefix match + Sonnet fallback)。
+# 公式値 verbatim pin (2026-12-24)。key は MODEL_PRICING と同じ。載っていない model は長さで変わらない。
+LONG_PROMPT_PRICING: dict[str, ModelPricing] = {
+    "claude-haiku-5-5": ModelPricing(input=0.50, output=2.50, cache_read=0.05, cache_creation=0.625, cache_creation_1h=1.00),
+}
+
+# speed="fast" の単価。input / output は公式値、cache は model ごとの倍率から算出 (2026-12-24)。
+# key は MODEL_PRICING と同じ。公式表に載っている model だけを持つ。
+FAST_MODE_PRICING: dict[str, ModelPricing] = {
+    "claude-fable-5-2":  ModelPricing(input=16.00, output=80.00, cache_read=0.40, cache_creation=20.00, cache_creation_1h=32.00),
+    "claude-mythos-5-2": ModelPricing(input=16.00, output=80.00, cache_read=0.40, cache_creation=20.00, cache_creation_1h=32.00),
+    "claude-opus-5-6":   ModelPricing(input=8.00,  output=40.00, cache_read=0.40, cache_creation=10.00, cache_creation_1h=16.00),
+    "claude-opus-5-5":   ModelPricing(input=8.00,  output=40.00, cache_read=0.40, cache_creation=10.00, cache_creation_1h=16.00),
+    "claude-opus-5":     ModelPricing(input=10.00, output=50.00, cache_read=1.00, cache_creation=12.50, cache_creation_1h=20.00),
+}
+
+
+def _resolve_pricing_key(model: str) -> str | None:
+    """model ID → 価格表の key (suffix 正規化 + longest-prefix match)。未知 model は None。
 
     Anthropic は date-suffix 付き ID (`claude-haiku-4-5-20251001`) を返すことがあるため
     完全一致だけでなく **token-boundary prefix match** も許容する。
@@ -162,15 +208,25 @@ def _get_pricing(model: str) -> ModelPricing:
     # 本正規化を再設計する (cost-calculation-design.md にも同不変条件を明記)。
     model = model.split("[", 1)[0]
     if model in MODEL_PRICING:
-        return MODEL_PRICING[model]
+        return model
     # 末尾に "-" を付けて prefix match することで、`claude-opus-4` が
     # `claude-opus-4-5-20260101` の prefix として **同じ** に扱われない:
     # `claude-opus-4-` と `claude-opus-4-5-` の両方が startswith で hit するため
     # longest match を取れば 4-5 が勝つ。
     matches = [p for p in MODEL_PRICING if model.startswith(p + "-")]
-    if matches:
-        return MODEL_PRICING[max(matches, key=len)]
-    return DEFAULT_PRICING
+    return max(matches, key=len) if matches else None
+
+
+def _get_pricing(model: str, prompt_tokens: int = 0, speed: str | None = None) -> ModelPricing:
+    """model・prompt の長さ・speed から単価を選ぶ。未知 model は Sonnet fallback。"""
+    key = _resolve_pricing_key(model)
+    if key is None:
+        return DEFAULT_PRICING
+    if speed == "fast" and key in FAST_MODE_PRICING:
+        return FAST_MODE_PRICING[key]
+    if prompt_tokens > LONG_PROMPT_THRESHOLD_TOKENS and key in LONG_PROMPT_PRICING:
+        return LONG_PROMPT_PRICING[key]
+    return MODEL_PRICING[key]
 
 
 def calculate_message_cost(
@@ -180,15 +236,18 @@ def calculate_message_cost(
     cache_read_tokens: int,
     cache_creation_tokens: int,
     cache_creation_1h_tokens: int = 0,
+    speed: str | None = None,
 ) -> float:
     """1 assistant message の cost (USD) を 4 桁精度で返す純関数。
 
     数式: `(tokens / 1_000_000) × per-1M-rate` を token 種別ごとに合算。
     `cache_creation_tokens` は 5m + 1h の合計、`cache_creation_1h_tokens` はその内数。
     内訳が不明なら 1h を 0 とし、全量を 5m 単価で計算する。
+    prompt の長さは input + cache read + cache write で、cache write は 1h 分を含む合計を 1 度だけ足す。
+    `speed` は `"fast"` のときだけ単価を変え、それ以外の値はすべて standard とする。
     丸め: USD 0.0001 = 1/100 セント精度 (cost-calculation-design.md §3 と同じ)。
     """
-    p = _get_pricing(model)
+    p = _get_pricing(model, input_tokens + cache_read_tokens + cache_creation_tokens, speed)
     cost = (
         (input_tokens / 1_000_000) * p.input
         + (output_tokens / 1_000_000) * p.output
@@ -197,6 +256,22 @@ def calculate_message_cost(
         + (cache_creation_1h_tokens / 1_000_000) * p.cache_creation_1h
     )
     return round(cost, 4)
+
+
+def calculate_event_cost(ev: dict) -> float:
+    """`assistant_usage` event 1 件の cost (USD) を返す純関数。
+
+    集計側は field を自分で取り出さず、必ずこれを使う。field の欠損 / null は 0 とする。
+    """
+    return calculate_message_cost(
+        ev.get("model") or "",
+        int(ev.get("input_tokens") or 0),
+        int(ev.get("output_tokens") or 0),
+        int(ev.get("cache_read_tokens") or 0),
+        int(ev.get("cache_creation_tokens") or 0),
+        int(ev.get("cache_creation_1h_tokens") or 0),
+        speed=ev.get("speed"),
+    )
 
 
 _FAMILY_CANONICAL_ORDER = ("fable", "opus", "sonnet", "haiku")
@@ -282,14 +357,7 @@ def aggregate_model_distribution(events: list[dict]) -> dict:
         model = ev.get("model", "") or ""
         fam = infer_model_family(model)
         messages[fam] += 1
-        cost[fam] += calculate_message_cost(
-            model,
-            int(ev.get("input_tokens") or 0),
-            int(ev.get("output_tokens") or 0),
-            int(ev.get("cache_read_tokens") or 0),
-            int(ev.get("cache_creation_tokens") or 0),
-            int(ev.get("cache_creation_1h_tokens") or 0),
-        )
+        cost[fam] += calculate_event_cost(ev)
 
     messages_total = sum(messages.values())
     cost_total = round(sum(cost.values()), 4)
@@ -318,20 +386,13 @@ def calculate_session_cost(events_for_session: list[dict]) -> float:
 
     cost-calculation-design.md §5 の「model 別集約 → reduce 合算」を踏襲: 各 event は
     既に model 単位の (token, rate) ペアを持つので、per-event cost を sum するだけで
-    混在 sum の罠を踏まない (= `calculate_message_cost` 内で model 別 rate が当たる)。
+    混在 sum の罠を踏まない (= `calculate_event_cost` 内で model 別 rate が当たる)。
     """
     total = 0.0
     for ev in events_for_session:
         if not is_model_usage(ev):
             continue
-        total += calculate_message_cost(
-            ev.get("model", ""),
-            int(ev.get("input_tokens") or 0),
-            int(ev.get("output_tokens") or 0),
-            int(ev.get("cache_read_tokens") or 0),
-            int(ev.get("cache_creation_tokens") or 0),
-            int(ev.get("cache_creation_1h_tokens") or 0),
-        )
+        total += calculate_event_cost(ev)
     return round(total, 4)
 
 
@@ -397,7 +458,6 @@ def _build_session_row(
         out_t = int(u.get("output_tokens") or 0)
         cr_t = int(u.get("cache_read_tokens") or 0)
         cc_t = int(u.get("cache_creation_tokens") or 0)
-        cc_1h_t = int(u.get("cache_creation_1h_tokens") or 0)
         tokens["input"] += in_t
         tokens["output"] += out_t
         tokens["cache_read"] += cr_t
@@ -408,7 +468,7 @@ def _build_session_row(
         if tier:
             service_tier_breakdown[tier] = service_tier_breakdown.get(tier, 0) + 1
 
-        cost_total += calculate_message_cost(m, in_t, out_t, cr_t, cc_t, cc_1h_t)
+        cost_total += calculate_event_cost(u)
 
     return {
         "session_id": session_id,

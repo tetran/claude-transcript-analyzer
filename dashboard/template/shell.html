@@ -606,7 +606,7 @@ __INCLUDE_STYLES__
                     <button class="help-btn" type="button" aria-label="コストの説明" aria-expanded="false" aria-describedby="hp-cost" data-help-id="hp-cost">?</button>
                     <span class="help-pop" id="hp-cost" role="tooltip" data-place="left">
                       <span class="pop-ttl">推計コスト</span>
-                      <span class="pop-body">実測 token × モデル別公開価格表の掛け算による<strong>参考値</strong>。Anthropic が価格改定すると過去値も再計算で動く。cache create / read / input / output で単価が異なるため、token 4 種を分けて積算している。</span>
+                      <span class="pop-body">実測 token × モデル別公開価格表の掛け算による<strong>参考値</strong>。Anthropic が価格改定すると過去値も再計算で動く。cache create / read / input / output で単価が異なるため、token 4 種を分けて積算している。単価は message ごとに選ぶ。Haiku 5.5 は、prompt (input + cache read + cache create) が 100,000 token を超えると高い単価になる。fast mode の単価は、公式の料金表にある model にだけ使う。速度の記録が無い message は通常の単価で計算する。</span>
                     </span>
                   </span>
                 </th>

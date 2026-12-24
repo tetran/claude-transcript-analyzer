@@ -108,6 +108,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "message_id": "msg_abc...",
  "service_tier": "standard",        // 任意。transcript の message.usage.service_tier。欠損時 null
  "inference_geo": "us-east",        // 任意。transcript の message.usage.inference_geo。欠損時 null
+ "speed": "standard",               // transcript の message.usage.speed ("standard" | "fast")。欠損時 null
  "source": "main"}                  // "main" | "subagent" — どの transcript から拾ったか（集計軸）
 ```
 
@@ -186,6 +187,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
   | `cache_creation.ephemeral_1h_input_tokens` | `cache_creation_1h_tokens` |
   | `service_tier` | `service_tier` (passthrough) |
   | `inference_geo` | `inference_geo` (passthrough) |
+  | `speed` | `speed` (文字列のみ passthrough) |
 
   cache 系のみ `_input_tokens` サフィックスを `_tokens` に統一する
   (`docs/reference/cost-calculation-design.md` §6 と整合)。
@@ -199,6 +201,14 @@ dispatch table) も `docs/transcript-format.md` に集約。
 - **`service_tier` / `inference_geo`**: transcript の `message.usage` から passthrough。
   値の正規化はしない (real-world data quirks をそのまま見せる方針)。観測欠損時は
   `null`。
+- **`speed`** (Issue #151): request が実際に動いた速度。公式の値は `"standard"` / `"fast"`
+  ([fast-mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode)、2026-12-24 確認)。
+  未知の文字列もそのまま記録し、文字列以外と欠損は `null` とする。cost 計算では `"fast"` だけを
+  特別に扱い、それ以外 (`null`、未知の値、key 欠損) はすべて standard として計算する。
+  - 本 field の導入前に記録された event は key 自体を持たない。過去 event は rescan でも
+    補完されない (dedup が first wins のため)
+  - 手元の transcript (2026-12-24) の assistant 行では、`"standard"` と、`<synthetic>` の `null`、
+    古い行の key 欠損だけを確認した。`"fast"` の実例は未確認で、形は公式の説明による
 - **`model: "<synthetic>"`** (Issue #149): Claude Code が API を呼ばずに作る assistant message
   (API エラーの表示など)。実際のモデルではない。記録はするが、**集計では必ず除く**。
   `event_type == "assistant_usage"` を直接数えず、`analyzer.cost.is_model_usage()` を使う。

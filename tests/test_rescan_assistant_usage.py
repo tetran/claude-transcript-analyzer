@@ -134,6 +134,16 @@ class TestRescanBackfill:
         assert events[0]["cache_creation_tokens"] == 1000
         assert events[0]["cache_creation_1h_tokens"] == 700
 
+    def test_speed_backfilled(self, tmp_path):
+        # Issue #151: live hook と同じ schema で speed が入ること
+        rec = _assistant_rec("msg_fast")
+        rec["message"]["usage"]["speed"] = "fast"
+        transcripts = tmp_path / "projects"
+        _write_jsonl(transcripts / "-tmp-proj" / "s1.jsonl", [rec])
+        usage = tmp_path / "usage.jsonl"
+        _run_rescan(transcripts, usage)
+        assert [e["speed"] for e in _au_events(usage)] == ["fast"]
+
     def test_main_transcript_assistant_usage_backfilled(self, tmp_path):
         transcripts_dir = tmp_path / "projects"
         proj_dir = transcripts_dir / "-Users-foo-myproj"
