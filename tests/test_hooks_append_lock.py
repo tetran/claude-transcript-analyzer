@@ -75,6 +75,39 @@ class TestSharedLockAcquire:
         assert data_file.exists()
 
 
+class TestAppendEventUnless:
+    """Issue #140: 確認と追記を 1 つの排他区間で行う append"""
+
+    def test_appends_when_predicate_is_false(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_event_unless(data_file, {"event_type": "x"}, lambda: False)
+        assert _read_lines(data_file) == [{"event_type": "x"}]
+
+    def test_skips_when_predicate_is_true(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_event_unless(data_file, {"event_type": "x"}, lambda: True)
+        assert _read_lines(data_file) == []
+
+    def test_predicate_runs_while_other_appenders_are_locked_out(self, tmp_path, fresh_append_module):
+        def is_locked_out() -> bool:
+            fd = _lock.open_lock_file(tmp_path / "custom.lock")
+            try:
+                _lock.acquire_shared(fd, blocking=False)
+            except OSError:
+                return True
+            finally:
+                os.close(fd)
+            return False
+
+        observed = []
+        fresh_append_module.append_event_unless(
+            tmp_path / "usage.jsonl",
+            {"event_type": "x"},
+            lambda: observed.append(is_locked_out()) or False,
+        )
+        assert observed == [True]
+
+
 # ---------------------------------------------------------------------------
 # TestArchiveContention: archive job (LOCK_EX) と並行 — 5 retry × 100ms で待機後成功
 # ---------------------------------------------------------------------------
