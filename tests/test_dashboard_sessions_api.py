@@ -336,7 +336,7 @@ class TestSessionBreakdownEmptyExcludeIntegration(unittest.TestCase):
     def test_session_stats_total_sessions_includes_empty(self):
         """footer / header `${total_sessions} sessions` は unfilter 観測総数。
         empty session も含めて count される (= aggregate_session_stats は
-        raw events から session_start を直接 count する別経路)。
+        session_start を観測した session_id を数える別経路)。
         """
         from server import build_dashboard_data
         events = [

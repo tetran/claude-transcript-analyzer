@@ -175,6 +175,22 @@ class TestAggregateSessionStats:
         assert s["resume_count"] == 1
         assert s["resume_rate"] == 0.5
 
+    def test_session_stats_counts_restarted_session_once(self, tmp_path):
+        """同じ session_id の resume / compact は session を増やさない (Issue #148)"""
+        usage_file = tmp_path / "usage.jsonl"
+        write_events(usage_file, [
+            {"event_type": "session_start", "source": "startup", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:00:00+00:00"},
+            {"event_type": "session_start", "source": "resume", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T01:00:00+00:00"},
+            {"event_type": "session_start", "source": "resume", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T02:00:00+00:00"},
+            {"event_type": "session_start", "source": "compact", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T03:00:00+00:00"},
+            {"event_type": "session_start", "source": "clear", "session_id": "s2", "project": "p", "timestamp": "2026-01-01T04:00:00+00:00"},
+        ])
+        mod = load_summary_module(usage_file)
+        s = mod.aggregate_session_stats(mod.load_events())
+        assert s["total_sessions"] == 2
+        assert s["resume_count"] == 1
+        assert s["resume_rate"] == 0.5
+
     def test_session_stats_zero_when_empty(self, tmp_path):
         usage_file = tmp_path / "usage.jsonl"
         write_events(usage_file, [])

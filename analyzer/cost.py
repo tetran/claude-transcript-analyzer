@@ -438,8 +438,8 @@ def aggregate_session_breakdown(
       assistant_usage event があれば cost/token は in-period 分だけ集計して
       render する (= period 跨ぎ visible)。assistant_usage を 1 件も持たない
       session (= 起動だけ / builtin command のみ / abort) は除外する。
-      `session_stats.total_sessions` (footer 観測総数) は別経路 (raw events
-      から `session_start` 直接 count) なので本除外の影響を受けない。
+      `session_stats.total_sessions` (観測総数) は別経路
+      (`analyzer.session.count_sessions`) なので本除外の影響を受けない。
 
     subagent_count は `period_events` 経由で計算 (= in-period invocation のみ count)。
     cost / token と semantics を揃えて in-period 限定とする。

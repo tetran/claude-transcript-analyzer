@@ -107,6 +107,30 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "source": "main"}                  // "main" | "subagent" — どの transcript から拾ったか（集計軸）
 ```
 
+### `session_start` 注意 (Issue #148)
+
+`session_start` の行数は session 数と一致しない。SessionStart hook は 1 つの session で
+複数回発火するため、session を数えるときは `analyzer.session` を経由して一意な `session_id` で数える。
+
+| `source` | 発火する場面 | `session_id` |
+|---|---|---|
+| `startup` | 新しい session | 新しい |
+| `clear` | `/clear` | 新しい |
+| `resume` | `--resume` / `--continue` / `/resume` | **引き継ぐ** |
+| `compact` | 自動または手動の compaction | **引き継ぐ** |
+| `fork` | `--fork-session` / `/fork` / `/branch` など、既存 session からの分岐 | 新しい |
+
+- 値と場面の出典: [hooks#sessionstart](https://code.claude.com/docs/en/hooks#sessionstart)
+- `session_id` の列のうち、`startup` / `clear` / `resume` は実データで確認した (2026-12-24)。
+  `resume` と `fork` は[公式の説明](https://code.claude.com/docs/en/how-claude-code-works#resume-or-fork-sessions)にも記載がある。
+  `compact` は公式に明記が無く、手元の実データにも記録が無いため未確認 (Issue #148 の記述による)。
+  違っていても、一意な `session_id` で数える集計の手順は変わらない
+- rescan が書く `session_start` には `source` が無い
+
+`session_end` の `reason` は `clear` / `resume` / `logout` / `prompt_input_exit` / `other`。
+`bypass_permissions_disabled` は Claude Code v2.1.234 で廃止された。`resume` は `/resume` で
+別の session に切り替えたときの値で、終わった側の session に付く。
+
 ### `subagent_start` 注意 (Issue #137)
 
 - **`subagent_id`**: `tool_response.agentId`。payload 直下の `agent_id` は hook が発火した側の ID で、

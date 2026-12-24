@@ -684,6 +684,48 @@ class TestSessionStats:
         assert s["resume_count"] == 2
         assert abs(s["resume_rate"] - (2 / 3)) < 1e-9
 
+    def test_session_stats_counts_restarted_session_once(self, tmp_path):
+        """同じ session_id の resume / compact は session を増やさない (Issue #148)"""
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        events = [
+            {"event_type": "session_start", "source": source, "session_id": sid, "project": "p",
+             "timestamp": f"2026-01-01T0{hour}:00:00+00:00"}
+            for hour, (sid, source) in enumerate([
+                ("s1", "startup"), ("s1", "resume"), ("s1", "resume"), ("s1", "compact"),
+                ("s2", "clear"), ("s2", "compact"),
+                ("s3", "fork"),
+            ])
+        ]
+        s = mod.build_dashboard_data(events)["session_stats"]
+        assert s["total_sessions"] == 3
+        assert s["resume_count"] == 1
+        assert abs(s["resume_rate"] - (1 / 3)) < 1e-9
+
+    def test_session_stats_ignores_session_start_without_session_id(self, tmp_path):
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        events = [
+            {"event_type": "session_start", "source": "resume", "session_id": "", "timestamp": "2026-01-01T00:00:00+00:00"},
+            {"event_type": "session_start", "source": "resume", "timestamp": "2026-01-01T00:00:00+00:00"},
+        ]
+        s = mod.build_dashboard_data(events)["session_stats"]
+        assert s["total_sessions"] == 0
+        assert s["resume_count"] == 0
+
+    def test_total_sessions_matches_compact_histogram_total(self, tmp_path):
+        """session 数と compact histogram の合計が同じ母集団になる (Issue #148)"""
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        events = [
+            {"event_type": "session_start", "source": "startup", "session_id": "s1", "timestamp": "2026-01-01T00:00:00+00:00"},
+            {"event_type": "compact_start", "trigger": "auto", "session_id": "s1", "timestamp": "2026-01-01T01:00:00+00:00"},
+            {"event_type": "session_start", "source": "compact", "session_id": "s1", "timestamp": "2026-01-01T01:00:01+00:00"},
+            {"event_type": "session_start", "source": "clear", "session_id": "s2", "timestamp": "2026-01-01T02:00:00+00:00"},
+            {"event_type": "session_start", "source": "startup", "session_id": "", "timestamp": "2026-01-01T03:00:00+00:00"},
+            {"event_type": "compact_start", "trigger": "auto", "session_id": "s_no_start", "timestamp": "2026-01-01T04:00:00+00:00"},
+        ]
+        data = mod.build_dashboard_data(events)
+        assert data["session_stats"]["total_sessions"] == 2
+        assert sum(data["compact_density"]["histogram"].values()) == 2
+
     def test_session_stats_zero_when_no_sessions(self, tmp_path):
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
         data = mod.build_dashboard_data([])
