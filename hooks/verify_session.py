@@ -32,10 +32,9 @@ ALERTS_FILE = Path(os.environ.get("HEALTH_ALERTS_JSONL", str(_DEFAULT_ALERTS_FIL
 
 def _read_jsonl(path: Path) -> list[dict]:
     """JSONL の object 行を返す。壊れた行 (書き込み途中の末尾など) は飛ばす。"""
-    if not path.exists():
-        return []
     rows = []
-    with path.open(encoding="utf-8") as f:
+    # errors="replace": 書き込み途中の末尾は、文字の途中で切れることもある
+    with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 row = json.loads(line)
@@ -48,6 +47,8 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 def _load_usage_events_for_session(usage_file: Path, session_id: str) -> list[dict]:
     """usage.jsonl から指定 session_id のイベントを読み込む。"""
+    if not usage_file.exists():
+        return []
     return [ev for ev in _read_jsonl(usage_file) if ev.get("session_id") == session_id]
 
 
@@ -140,6 +141,8 @@ def _alert_fingerprint(session_id: str, missing_types: list[str]) -> str:
 
 def _existing_fingerprints(alerts_file: Path) -> set[str]:
     """既存アラートのフィンガープリント集合を返す。"""
+    if not alerts_file.exists():
+        return set()
     return {
         _alert_fingerprint(alert.get("session_id", ""), alert.get("missing_types", []))
         for alert in _read_jsonl(alerts_file)
@@ -190,13 +193,15 @@ def handle_stop(
         alerts_file = ALERTS_FILE
 
     # アラートにはしない: 記録漏れではなく、transcript を保存しない設定でも起きる
-    if not transcript_path.exists():
-        print(f"WARN: verify_session: transcript not found: {transcript_path}", file=sys.stderr)
+    try:
+        rows = _read_jsonl(transcript_path)
+    except OSError as e:
+        print(f"WARN: verify_session: cannot read transcript: {e}", file=sys.stderr)
         return
 
     usage_events = _load_usage_events_for_session(usage_file, session_id)
     transcript_events = _since(
-        _expected_events(_read_jsonl(transcript_path), usage_events),
+        _expected_events(rows, usage_events),
         _recording_started_at(usage_events),
     )
 

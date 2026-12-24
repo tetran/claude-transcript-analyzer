@@ -468,7 +468,24 @@ class TestTranscriptLocation:
             "transcript_path": str(tmp_path / "none.jsonl"),
         })
         assert alerts == []
-        assert "transcript not found" in capsys.readouterr().err
+        assert "cannot read transcript" in capsys.readouterr().err
+
+    def test_unreadable_transcript_warns_without_alert(self, tmp_path, monkeypatch, capsys):
+        alerts = self._run_main(tmp_path, monkeypatch, {
+            "session_id": "s1", "cwd": "/Users/foo/app", "transcript_path": str(tmp_path),
+        })
+        assert alerts == []
+        assert "cannot read transcript" in capsys.readouterr().err
+
+    def test_tail_cut_inside_a_character_is_skipped(self, tmp_path, monkeypatch):
+        """書き込み途中で UTF-8 の文字が切れていても、そこまでの行は照合する"""
+        path = self._write_transcript(tmp_path, "-Users-foo-app", "/Users/foo/app")
+        with path.open("ab") as f:
+            f.write('{"type": "user", "message": {"content": "あ'.encode()[:-1])
+        alerts = self._run_main(tmp_path, monkeypatch, {
+            "session_id": "s1", "cwd": "/Users/foo/app", "transcript_path": str(path),
+        })
+        assert [a["missing_types"] for a in alerts] == [["subagent_start"]]
 
 
 class TestEventsHooksCouldNotRecord:
