@@ -193,6 +193,14 @@ dispatch table) も `docs/transcript-format.md` に集約。
 - **`service_tier` / `inference_geo`**: transcript の `message.usage` から passthrough。
   値の正規化はしない (real-world data quirks をそのまま見せる方針)。観測欠損時は
   `null`。
+- **`model: "<synthetic>"`** (Issue #149): Claude Code が API を呼ばずに作る assistant message
+  (API エラーの表示など)。実際のモデルではない。記録はするが、**集計では必ず除く**。
+  `event_type == "assistant_usage"` を直接数えず、`analyzer.cost.is_model_usage()` を使う。
+  - 除く対象: message 数、token、cost、モデル表示、`service_tier`、割合の分母、期間内の活動の判定
+  - 記録を止めない理由: 記録済みの event が usage.jsonl と archive にあり、集計側の除外は
+    どのみち要る。記録側でも除くと、判定が 2 か所に増える
+  - 実データ (2026-12-24、hot + archive の `assistant_usage` 40,659 件) では 48 件。token は
+    すべて 0、`service_tier` / `inference_geo` はすべて `null`。ほかに `claude-` で始まらない値は無い
 - **`source` field**: `"main"` (メイン session transcript = hook 入力
   `transcript_path`) / `"subagent"` (`<session_dir>/subagents/agent-<agent_id>.jsonl`)
   の 2 値。後段集計で軸として使う (= subagent invocation 単位の cost 帰属)。
