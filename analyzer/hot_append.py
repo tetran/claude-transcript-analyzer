@@ -25,15 +25,16 @@ usage.jsonl への lock 付き append (Issue #30 Phase A1 + codex 5th review P1
 設計上の不変条件:
 - 非競合 hot path の overhead は ~µs オーダー (lock acquire + write + release)
 - 競合時の wait は EX の hold duration で bounded。EX を取るのは archive_usage.py と
-  `append_derived_event` (slash コマンドの hook) / `append_selected_events` (assistant_usage の hook)。
-  hook 側は通常、ファイル末尾の読み取りと追記のみ
+  `append_derived_event` (slash コマンドの hook) / `append_selected_events` (assistant_usage の hook) と
+  `exclusive_access` (rescan)。hook と rescan の追記は通常、ファイル末尾の読み取りと追記のみ
 - record_*.py 全てがこのモジュール経由で append することで lock の取りこぼしを防ぐ
 """
+import contextlib
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 from analyzer.platform import lock as _lock
 
@@ -97,7 +98,20 @@ def _record_drop_alert(event: dict) -> None:
         pass
 
 
-def _write_event_lines(data_file: Path, events: list[dict]) -> None:
+@contextlib.contextmanager
+def exclusive_access(data_file: Path) -> Iterator[None]:
+    """usage.jsonl を他の hook と archive job から守る排他 lock。rescan 用。
+
+    hook と違い、lock を取れなければ OSError をそのまま上げる。手動で実行する rescan は、
+    drop alert を残して黙って終わるより、失敗して再実行してもらう方がよい。
+    """
+    data_file.parent.mkdir(parents=True, exist_ok=True)
+    with _lock.exclusive_lock(_resolve_lock_path(data_file)):
+        yield
+
+
+def write_event_lines(data_file: Path, events: list[dict]) -> None:
+    """lock を取った状態で呼ぶこと。"""
     if not events:
         return
     lines = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events)
@@ -106,12 +120,27 @@ def _write_event_lines(data_file: Path, events: list[dict]) -> None:
         f.write(lines)
 
 
+def append_or_restore(data_file: Path, events: list[dict]) -> None:
+    """追記が途中で失敗したら、元の size に戻してから例外を上げる。
+
+    書きかけの行が残ると、次の hook の行がそこに連結され、両方とも読めなくなる。
+    **排他 lock** の中で呼ぶこと。共有 lock では、同時に書いた他の hook の行まで切り捨てる。
+    """
+    original_size = data_file.stat().st_size if data_file.exists() else 0
+    try:
+        write_event_lines(data_file, events)
+    except BaseException:
+        if data_file.exists():
+            os.truncate(data_file, original_size)
+        raise
+
+
 def _append_under_lock(
     data_file: Path,
     events: list[dict],
     lock_path: Optional[Path],
     acquire: Callable[..., None],
-    select: Callable[[list[dict]], list[dict]],
+    write: Callable[[Path, list[dict]], None],
 ) -> None:
     data_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -129,7 +158,7 @@ def _append_under_lock(
             return
 
         try:
-            _write_event_lines(data_file, select(events))
+            write(data_file, events)
         finally:
             _lock.release(fd)
     finally:
@@ -151,7 +180,7 @@ def append_event(
     lock acquire が `OSError` で失敗した場合 (signal 起因等の異常系) のみ
     health_alerts.jsonl に drop alert を 1 行記録して silent return する。
     """
-    _append_under_lock(data_file, [event], lock_path, _lock.acquire_shared, lambda events: events)
+    _append_under_lock(data_file, [event], lock_path, _lock.acquire_shared, write_event_lines)
 
 
 def append_derived_event(
@@ -183,4 +212,7 @@ def append_selected_events(
     EX を保持したまま `select` を呼ぶので、他の hook を待たせないよう読み取りは短くすること。
     lock acquire 失敗時の扱いは `append_event` と同じ。
     """
-    _append_under_lock(data_file, events, lock_path, _lock.acquire_exclusive, select)
+    _append_under_lock(
+        data_file, events, lock_path, _lock.acquire_exclusive,
+        lambda path, candidates: append_or_restore(path, select(candidates)),
+    )

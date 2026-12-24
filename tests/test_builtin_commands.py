@@ -18,6 +18,12 @@ NOT_COUNTED = [
     pytest.param("/init", id="built-in-expanded-into-a-prompt"),
     pytest.param("/vim", id="removed"),
     pytest.param("/design-login", id="removed-listed-with-others"),
+    *(
+        pytest.param(command, id=f"common-{command.removeprefix('/')}")
+        for command in (
+            "/mcp", "/config", "/model", "/resume", "/context", "/skills", "/hooks", "/fast",
+        )
+    ),
 ]
 
 COUNTED = [

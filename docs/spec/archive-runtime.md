@@ -53,11 +53,11 @@ python3 ${CLAUDE_PLUGIN_ROOT}/reports/export_html.py --include-archive
 ## 並列耐性 / observability
 
 - archive job: `EX` を取得して直列化、state marker 再 read で race-free 二重起動回避
-- hook (`record_*.py`): **blocking SH** (slash コマンドと `assistant_usage` の記録は、確認と追記を不可分にするため **blocking EX**) で archive の `EX` release を待ってから append (codex 5th review P1 で旧 `SH | NB × 5 retry × 100ms = 500ms upper-bound` の data loss 経路を撤廃)。
+- hook (`record_*.py`): **blocking SH** (slash コマンドと `assistant_usage` の記録は、確認と追記を不可分にするため **blocking EX**。rescan も同じ) で archive の `EX` release を待ってから append (codex 5th review P1 で旧 `SH | NB × 5 retry × 100ms = 500ms upper-bound` の data loss 経路を撤廃)。
   - 取得失敗時は `health_alerts.jsonl` に `{"alert": "append_skipped_due_to_archive_lock", ...}` を 1 行記録して silent drop (実運用ではほぼ起きない / signal 起因等の異常系)
 - lock 層 (`analyzer/platform/lock.py` / Issue #44): POSIX (`fcntl.flock`) と Windows (`msvcrt.locking`) の差を吸収。Windows は SH 概念無しのため SH も EX 相当で動作 (concurrency 落ちるが correctness は保たれる)
 
 ## `rescan_transcripts.py` との運用注意
 
-`rescan_transcripts.py --append` で 180 日超の event を再 append すると、次回 archive job 実行時にまた archive へ移される (idempotent / immutability で重複登録は起きない)。
-**rescan 後は手動で `/usage-archive` を実行する** と hot tier がすぐ整理される (自動連動は意図的にしていない)。
+`rescan_transcripts.py` は、archive にある event を再 append しない (Issue #150)。archive の fingerprint は timestamp を含み、live hook と rescan では同じ起動でも timestamp が違うため、archive job 側では重複を取り除けない。180 日超でまだ記録の無い event は追記され、次回の archive job で archive へ移される。
+**その場合、rescan 後は手動で `/usage-archive` を実行する** と hot tier がすぐ整理される (自動連動は意図的にしていない)。

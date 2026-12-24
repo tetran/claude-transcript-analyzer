@@ -14,6 +14,7 @@ import importlib
 import json
 import multiprocessing
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -168,6 +169,47 @@ def _hook_appends_with_lock(data_file: str, lock_path: str, alerts_path: str, ev
     _append.append_event(Path(data_file), event)
     elapsed = time.time() - start
     result_queue.put(elapsed)
+
+
+_FAILING_APPEND = """
+import resource, sys
+from pathlib import Path
+from analyzer.hot_append import append_selected_events, exclusive_access, append_or_restore
+resource.setrlimit(resource.RLIMIT_FSIZE, (20000, resource.RLIM_INFINITY))
+path, via = Path(sys.argv[1]), sys.argv[2]
+events = [{"event_type": "x", "pad": "x" * 9000}] * 5
+if via == "hook":
+    append_selected_events(path, events, lambda events: events)
+else:
+    with exclusive_access(path):
+        append_or_restore(path, events)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires RLIMIT_FSIZE")
+class TestAppendFailsHalfway:
+    """書きかけの行が残ると、次の hook の行が連結されて両方読めなくなる"""
+
+    def _fail(self, data_file: Path, via: str) -> None:
+        result = subprocess.run(
+            [sys.executable, "-c", _FAILING_APPEND, str(data_file), via],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
+            env={**os.environ, "USAGE_JSONL_LOCK": str(data_file) + ".lock"},
+        )
+        assert "File too large" in result.stderr
+
+    @pytest.mark.parametrize("via", ["hook", "rescan"])
+    def test_existing_file_is_restored(self, tmp_path, via):
+        data_file = tmp_path / "usage.jsonl"
+        data_file.write_bytes(b'{"event_type": "kept"}\n')
+        self._fail(data_file, via)
+        assert data_file.read_bytes() == b'{"event_type": "kept"}\n'
+
+    @pytest.mark.parametrize("via", ["hook", "rescan"])
+    def test_new_file_is_left_empty(self, tmp_path, via):
+        data_file = tmp_path / "usage.jsonl"
+        self._fail(data_file, via)
+        assert data_file.read_bytes() == b""
 
 
 class TestArchiveContention:

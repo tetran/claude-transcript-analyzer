@@ -327,7 +327,7 @@ Total events: 625
 - **append-only** — `analyzer/hot_append.py` がファイルロックを取って 1 行ずつ追記する。複数の Claude Code インスタンスが同時に書いても壊れない
 - **180 日 retention** — `scripts/archive_usage.py` が SessionStart 時にべき等で起動され、180 日超のイベントを月次 gzip に押し出す
 - **Archive は不変** — 一度 cold tier に入ったイベントは **書き換えない**。`reports/summary.py --include-archive` のように明示的に指定した場合のみ読まれる
-- **Rescan で過去分も再 append できる** — `scripts/rescan_transcripts.py` は `~/.claude/projects/` 配下の生 transcript を読み直し、`write_events_with_dedup()` 経由で重複除去の上で追記。`assistant_usage` イベントの遡及バックフィルや、hook 取りこぼしの補修に使う。Archive 済みイベントは `_structural_fingerprint()` 基準で除去されるため、何度叩いても hot tier へは影響しない (Issue #104 / v0.8.0)
+- **Rescan で過去分も再 append できる** — `scripts/rescan_transcripts.py` は `~/.claude/projects/` 配下の生 transcript を読み直し、`write_events_with_dedup()` 経由で重複除去の上で追記。`assistant_usage` イベントの遡及バックフィルや、hook 取りこぼしの補修に使う。live hook の記録や archive 済みイベントとは ID (`tool_use_id` / `prompt_id` / `message_id` など) で突き合わせるため、何度叩いても件数は増えない (Issue #150)
 
 詳しい契約は `docs/spec/archive-runtime.md`、設計判断は `docs/reference/storage.md`。
 

@@ -11,6 +11,7 @@
 - naive timestamp / 欠損 message_id の silent skip
 """
 import json
+import subprocess
 import sys
 import os
 import tempfile
@@ -402,6 +403,21 @@ class TestConcurrentHooks(_BaseFixture):
         self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
 
 
+class TestUnreadableUsageLog(_BaseFixture):
+    def test_nothing_is_recorded_and_the_stop_hook_stays_silent(self):
+        # directory は、どの OS でも読み取りが OSError (FileNotFoundError 以外) になる
+        self.usage_file.unlink(missing_ok=True)
+        self.usage_file.mkdir()
+        _write_jsonl(self.transcript, [_assistant_record("m1", "2026-05-01T10:00:00.000Z")])
+        hook = Path(__file__).resolve().parents[1] / "hooks" / "record_assistant_usage.py"
+        result = subprocess.run(
+            [sys.executable, str(hook)], input=json.dumps(self.make_payload()),
+            capture_output=True, text=True,
+            env={**os.environ, "USAGE_JSONL": str(self.usage_file)},
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+
 class TestDedupByMessageId(_BaseFixture):
     def test_double_invocation_no_duplicate(self):
         _write_jsonl(self.transcript, [
@@ -568,27 +584,6 @@ class TestModuleLevelExports(_BaseFixture):
     def test_extract_assistant_usage_is_module_public(self):
         from analyzer.rescan.assistant_usage import extract_assistant_usage
         self.assertTrue(callable(extract_assistant_usage))
-
-    def test_scan_dedup_keys_returns_session_message_id_set(self):
-        from analyzer.rescan.assistant_usage import scan_dedup_keys
-        _write_jsonl(self.usage_file, [
-            {"event_type": "assistant_usage", "session_id": "s1",
-             "message_id": "m1", "timestamp": "2026-05-01T10:00:00+00:00"},
-            {"event_type": "assistant_usage", "session_id": "s2",
-             "message_id": "m2", "timestamp": "2026-05-01T10:00:01+00:00"},
-            {"event_type": "skill_tool", "session_id": "s1",
-             "timestamp": "2026-05-01T10:00:02+00:00"},
-        ])
-        keys = scan_dedup_keys(self.usage_file)
-        self.assertIsInstance(keys, set)
-        self.assertIn(("s1", "m1"), keys)
-        self.assertIn(("s2", "m2"), keys)
-        self.assertEqual(len(keys), 2)
-
-    def test_scan_dedup_keys_empty_when_no_file(self):
-        from analyzer.rescan.assistant_usage import scan_dedup_keys
-        keys = scan_dedup_keys(self.tmpdir / "nonexistent.jsonl")
-        self.assertEqual(keys, set())
 
     def test_agent_id_from_filename_is_module_public(self):
         from analyzer.rescan.assistant_usage import agent_id_from_filename
