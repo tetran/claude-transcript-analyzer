@@ -36,6 +36,7 @@ from pathlib import Path
 
 from _dashboard_template_loader import load_assembled_template
 from _model_family_cases import MODEL_FAMILY_CASES
+from analyzer.cost import LONG_PROMPT_PRICING, LONG_PROMPT_THRESHOLD_TOKENS
 
 _TEMPLATE_DIR = Path(__file__).parent.parent / "dashboard" / "template"
 _HELPERS_JS = _TEMPLATE_DIR / "scripts" / "10_helpers.js"
@@ -748,3 +749,14 @@ class TestSessionsHelpPopVerbatim:
         assert 'モデルにより input の 1/10〜1/40 の単価' in body
         assert '5 分 cache は input の 1.25 倍、1 時間 cache は 2 倍の単価' in body
         assert '内訳の記録が無い分は 5 分として計算' in body
+
+    def test_hp_cost_body_explains_conditional_rates(self):
+        """hp-cost が、単価の変わる条件を実装どおりに説明する (Issue #151)。"""
+        template = _load_template()
+        idx = template.index('id="hp-cost"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert f'{LONG_PROMPT_THRESHOLD_TOKENS:,} token を超える' in body
+        assert set(LONG_PROMPT_PRICING) == {'claude-haiku-5-5'} and 'Haiku 5.5' in body
+        assert 'fast mode の単価は、公式の料金表にある model にだけ使う' in body
+        assert '速度の記録が無い message は通常の単価で計算' in body
