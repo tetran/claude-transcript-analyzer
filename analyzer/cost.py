@@ -20,6 +20,7 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
 0.1x / 0.05x / 0.025x と異なるため、input からの導出はせず単価を直接持つ。
 1h cache_creation 列も同日に追加。公式表から消えた 3.x の行だけは、同ページの
 倍率規則 (1h cache write = base input の 2x) から算出した値。
+Haiku 5.5 の「prompt 100K 超」の行も 2026-12-24 に同 URL から pin (Issue #151)。
 
 | Model              | 公式 model ID prefix     | input | output | cache_read | 5m cache_creation | 1h cache_creation |
 |--------------------|--------------------------|-------|--------|------------|-------------------|-------------------|
@@ -44,7 +45,8 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
 | Claude Sonnet 4.6  | `claude-sonnet-4-6`      | $3    | $15    | $0.30      | $3.75             | $6                |
 | Claude Sonnet 4.5  | `claude-sonnet-4-5`      | $3    | $15    | $0.30      | $3.75             | $6                |
 | Claude Sonnet 4    | `claude-sonnet-4`        | $3    | $15    | $0.30      | $3.75             | $6                |
-| Claude Haiku 5.5   | `claude-haiku-5-5`       | $0.10 | $0.50  | $0.01      | $0.125            | $0.20             |
+| Claude Haiku 5.5 (prompt 100K 以下) | `claude-haiku-5-5` | $0.10 | $0.50 | $0.01 | $0.125        | $0.20             |
+| Claude Haiku 5.5 (prompt 100K 超)   | `claude-haiku-5-5` | $0.50 | $2.50 | $0.05 | $0.625        | $1                |
 | Claude Haiku 4.5   | `claude-haiku-4-5`       | $1    | $5     | $0.10      | $1.25             | $2                |
 | Claude Sonnet 3.7  | `claude-3-7-sonnet`      | $3    | $15    | $0.30      | $3.75             | $6                |
 | Claude Sonnet 3.5  | `claude-3-5-sonnet`      | $3    | $15    | $0.30      | $3.75             | $6                |
@@ -58,6 +60,12 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
 両方の convention をそのまま受ける (`_get_pricing` の longest-prefix logic で
 正しい model に hit する)。codex review Round 2 / P2 で指摘されたため pin。
 
+## prompt の長さで変わる単価 (Issue #151)
+
+Haiku 5.5 は prompt が 100,000 token を超える request で、output を含む全単価が変わる。
+ちょうど 100,000 は安い方。prompt の長さは input + cache read + cache write の合計で、
+request (= message) ごとに判定する。出典は上記 URL の「Long context pricing」(2026-12-24 確認)。
+
 ## 既知 limitation (cost-calculation-design.md §10 / 設計判断)
 
 - **TTL 内訳の無い event は 5m 単価**: cache write は 5m (1.25x base) と 1h (2x base) で
@@ -68,9 +76,6 @@ Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10
   使用時 +10% だが、global routing が default のため大半は影響なし。本 module は
   applied として扱わない (= silent under-estimate になる data-residency ユーザーは
   少数前提)。`assistant_usage.inference_geo` には raw 値が記録される。
-- **Haiku 5.5 の 100K 超料金は未適用**: Haiku 5.5 は prompt が 100,000 token を超える
-  request で全単価が 5 倍になるが、本 module は常に 100K 以下の単価を使う。
-  該当 message は過小計上になる。
 - **Sonnet 4.6 fallback**: 未知 model は Sonnet 4.6 rate で計算 (cost-calculation-design.md
   §2 の中央値プロキシ規律)。新 model 登場で UI が壊れない / panel が空にならない安全側設計。
 - **値の "参考性"**: cost は実測 token × 価格表掛け算による参考値。価格改定で
@@ -127,7 +132,7 @@ MODEL_PRICING: dict[str, ModelPricing] = {
     "claude-sonnet-4-6": ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75, cache_creation_1h=6.00),
     "claude-sonnet-4-5": ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75, cache_creation_1h=6.00),
     "claude-sonnet-4":   ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75, cache_creation_1h=6.00),
-    # Haiku 5.5 はプロンプト長で料金が変わる唯一の model。100K token 以下の単価のみを持つ (Issue #139)。
+    # prompt が 100K token 以下のときの単価。超えたときは LONG_PROMPT_PRICING
     "claude-haiku-5-5":  ModelPricing(input=0.10,  output=0.50,  cache_read=0.01, cache_creation=0.125, cache_creation_1h=0.20),
     "claude-haiku-4-5":  ModelPricing(input=1.00,  output=5.00,  cache_read=0.10, cache_creation=1.25, cache_creation_1h=2.00),
     # Claude 3.x: naming convention は `claude-{version}-{model}-{date}` で 4.x と逆順 (codex review Round 2 / P2)。
@@ -141,9 +146,17 @@ MODEL_PRICING: dict[str, ModelPricing] = {
 
 DEFAULT_PRICING: ModelPricing = MODEL_PRICING["claude-sonnet-4-6"]
 
+# prompt がこの token 数を「超えた」message に LONG_PROMPT_PRICING を適用する
+LONG_PROMPT_THRESHOLD_TOKENS = 100_000
 
-def _get_pricing(model: str) -> ModelPricing:
-    """model ID → ModelPricing (suffix 正規化 + longest-prefix match + Sonnet fallback)。
+# 公式値 verbatim pin (2026-12-24)。key は MODEL_PRICING と同じ。載っていない model は長さで変わらない。
+LONG_PROMPT_PRICING: dict[str, ModelPricing] = {
+    "claude-haiku-5-5": ModelPricing(input=0.50, output=2.50, cache_read=0.05, cache_creation=0.625, cache_creation_1h=1.00),
+}
+
+
+def _resolve_pricing_key(model: str) -> str | None:
+    """model ID → 価格表の key (suffix 正規化 + longest-prefix match)。未知 model は None。
 
     Anthropic は date-suffix 付き ID (`claude-haiku-4-5-20251001`) を返すことがあるため
     完全一致だけでなく **token-boundary prefix match** も許容する。
@@ -162,15 +175,23 @@ def _get_pricing(model: str) -> ModelPricing:
     # 本正規化を再設計する (cost-calculation-design.md にも同不変条件を明記)。
     model = model.split("[", 1)[0]
     if model in MODEL_PRICING:
-        return MODEL_PRICING[model]
+        return model
     # 末尾に "-" を付けて prefix match することで、`claude-opus-4` が
     # `claude-opus-4-5-20260101` の prefix として **同じ** に扱われない:
     # `claude-opus-4-` と `claude-opus-4-5-` の両方が startswith で hit するため
     # longest match を取れば 4-5 が勝つ。
     matches = [p for p in MODEL_PRICING if model.startswith(p + "-")]
-    if matches:
-        return MODEL_PRICING[max(matches, key=len)]
-    return DEFAULT_PRICING
+    return max(matches, key=len) if matches else None
+
+
+def _get_pricing(model: str, prompt_tokens: int = 0) -> ModelPricing:
+    """model と prompt の長さから単価を選ぶ。未知 model は Sonnet fallback。"""
+    key = _resolve_pricing_key(model)
+    if key is None:
+        return DEFAULT_PRICING
+    if prompt_tokens > LONG_PROMPT_THRESHOLD_TOKENS and key in LONG_PROMPT_PRICING:
+        return LONG_PROMPT_PRICING[key]
+    return MODEL_PRICING[key]
 
 
 def calculate_message_cost(
@@ -186,9 +207,10 @@ def calculate_message_cost(
     数式: `(tokens / 1_000_000) × per-1M-rate` を token 種別ごとに合算。
     `cache_creation_tokens` は 5m + 1h の合計、`cache_creation_1h_tokens` はその内数。
     内訳が不明なら 1h を 0 とし、全量を 5m 単価で計算する。
+    prompt の長さは input + cache read + cache write で、cache write は 1h 分を含む合計を 1 度だけ足す。
     丸め: USD 0.0001 = 1/100 セント精度 (cost-calculation-design.md §3 と同じ)。
     """
-    p = _get_pricing(model)
+    p = _get_pricing(model, input_tokens + cache_read_tokens + cache_creation_tokens)
     cost = (
         (input_tokens / 1_000_000) * p.input
         + (output_tokens / 1_000_000) * p.output
