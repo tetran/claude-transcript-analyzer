@@ -19,10 +19,10 @@
   (period 不変)。
 - 不正値 / 空値 / 不在 → `"all"` に fallback (lenient: 400 を返さない)。
 - 三段 pair-straddling filter: timestamp 第一段 cut 後、`subagent_start ↔ subagent_lifecycle_start` の
-  `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内 sibling、および
+  sibling (同じ agent ID。ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内)、および
   `subagent_start ↔ subagent_stop` の paired 直近を再 include する。これは
   `analyzer.subagent._pair_invocations_with_stops` の `start_ts <= stop_ts < next_start_ts`
-  pairing semantics を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
+  pairing semantics (旧 event。ID があれば ID で対応付ける) を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
   period boundary 跨ぎで silent drift しないことを保証するため。
 
 ### Period 適用 scope (14 field)
@@ -105,7 +105,7 @@
 #### `subagent_kinds_total: int`
 
 - 集計式: `len(aggregate_subagent_metrics(events))`
-- = invocation 単位 dedup (`subagent_start` + `subagent_lifecycle_start` を `INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 秒以内ペアで 1 invocation 化) 後の unique subagent type 数
+- = invocation 単位 dedup (`subagent_start` + `subagent_lifecycle_start` を同じ agent ID で、ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 秒以内ペアで 1 invocation 化) 後の unique subagent type 数
 - 同 type の複数 invocation は **1 kind** としてカウント (= type-level dedup)
 - drift guard は `test_subagent_kinds_total_matches_aggregate_subagents_when_below_cap`
 - empty events では `0`
@@ -396,8 +396,13 @@ trade-off:
 ```
 
 - `p50_duration_ms` / `p90_duration_ms` / `p99_duration_ms`: **ミリ秒**。
+  実行時間を表す。実行中の subagent や stop が届かなかった非同期起動は、所要時間なしとして扱う
+  (0 や起動処理の時間を代わりに使わない)。測り方は
+  `docs/reference/subagent-invocation-pairing.md` を参照。
   duration が観測できなかった invocation は計算対象外なので `sample_count <= count` の
   関係が常に成り立つ
+- `count`: 実行の回数。同じ agent ID の開始と完了は時間差に関係なく 1 件、再開された agent は実行ごとに
+  1 件。agent ID の無い旧 event は 1 秒の時間窓で同定する。
 - `sample_count`: percentile 計算に入った sample 数 (= duration が None でない invocation 数)
 - 計算手法: `statistics.quantiles(data, n=100, method="inclusive")` で 99 cuts を取り
   index 49/89/98 を採用 (= **Excel `PERCENTILE.INC` 等価**、線形補間)。
@@ -495,10 +500,10 @@ for each notification N (permission|permission_prompt) in session S:
     start_ts = end_ts - (ev.duration_ms / 1000) if ev.duration_ms else end_ts
     if start_ts <= N.ts <= end_ts:                 covers, start_ts
     elif end_ts <= N.ts <= end_ts + 30s:           after, end_ts
-  for ev in usage_invocation_events(S):
-    start_ts, end_ts = analyzer.subagent.subagent_invocation_interval(ev)
-    # subagent_start (= 終了時刻 ts): [end - duration, end]
-    # subagent_lifecycle_start (lifecycle-only): [start, start + duration]
+  for start_ts, end_ts, ev in analyzer.subagent.usage_invocation_intervals(events of S):
+    # 非同期起動 / lifecycle-only: [開始, 開始 + duration]
+    # 同期実行の subagent_start (= 終了時刻 ts): [end - duration, end]
+    # 所要時間なし (実行中など): 点区間
     if start_ts <= N.ts <= end_ts:                 covers, start_ts
     elif end_ts <= N.ts <= end_ts + 30s:           after, end_ts
   if any covers: pick most recent start_ts

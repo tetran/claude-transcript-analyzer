@@ -14,6 +14,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
 - 1 イベント = 1 行 JSON (JSONL)。
 - 共通フィールド: `event_type` / `project` / `session_id` / `timestamp` (ISO 8601 UTC `+00:00`)。
 - PostToolUse 系には `duration_ms` / `permission_mode` / `tool_use_id` / `success` が付加される。
+  `subagent_start` の `duration_ms` だけは意味が異なる (下記「`subagent_start` 注意」)。
 - PostToolUseFailure 系には `success: false` と `error` / `is_interrupt` が付加される。
 
 ## イベント代表例
@@ -52,16 +53,18 @@ dispatch table) も `docs/transcript-format.md` に集約。
 // `tool_use_id` は live hook / rescan 共通 schema。
 {"event_type": "subagent_start", "subagent_type": "Explore",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:06:00+00:00",
- "duration_ms": 90000, "permission_mode": "default", "tool_use_id": "toolu_..."}
+ "subagent_id": "ad0bcda7e68431379",  // 起動された agent の ID。payload に無ければキーごと省略
+ "duration_ms": 90000,                // 実行時間。同期実行のみ。非同期起動と失敗では launch_duration_ms になる
+ "permission_mode": "default", "tool_use_id": "toolu_..."}
 
 // Subagent ライフサイクル開始（SubagentStart 経由・補助観測。count に入らない）
-{"event_type": "subagent_lifecycle_start", "subagent_type": "Explore",
+{"event_type": "subagent_lifecycle_start", "subagent_type": "Explore", "subagent_id": "ad0bcda7e68431379",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:06:00+00:00"}
 
 // Subagent 終了（SubagentStop）
 // 実 hook payload に duration_ms / success は **存在しない** (Issue #100 / #93)。
-// 集計時は (session_id, subagent_id) で min(timestamp) dedup される (同 hook 最大 4 重発火を観測)。
-{"event_type": "subagent_stop", "subagent_type": "Explore", "subagent_id": "agent_...",
+// 再開された agent は同じ subagent_id で start / stop を繰り返す。1 回の実行に stop が複数あれば、集計では最後の 1 件を使う。
+{"event_type": "subagent_stop", "subagent_type": "Explore", "subagent_id": "ad0bcda7e68431379",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:07:30+00:00",
  "agent_transcript_path": "/Users/.../projects/.../agent_....jsonl"}
 
@@ -88,7 +91,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "memory_type": "project", "load_reason": "session_start",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:00:01+00:00"}
 
-// assistant message ごとの token + model 観測（Stop hook で main / per-subagent transcript から抽出）
+// assistant message ごとの token + model 観測（Stop / SessionEnd hook で main / per-subagent transcript から抽出）
 // Issue #99 / v0.8.0〜。session 単位 cost (実測 token × 価格表) の入力源。
 {"event_type": "assistant_usage",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:00:00+00:00",
@@ -101,6 +104,22 @@ dispatch table) も `docs/transcript-format.md` に集約。
  "inference_geo": "us-east",        // 任意。transcript の message.usage.inference_geo。欠損時 null
  "source": "main"}                  // "main" | "subagent" — どの transcript から拾ったか（集計軸）
 ```
+
+### `subagent_start` 注意 (Issue #137)
+
+- **`subagent_id`**: `tool_response.agentId`。payload 直下の `agent_id` は hook が発火した側の ID で、
+  入れ子の起動では親 subagent を指すため使わない。
+- **`duration_ms`** は実行時間、**`launch_duration_ms`** は起動処理だけの時間 (数 ms)。両方を同時には持たない。
+
+  | PostToolUse の `tool_response.status` | 記録する field |
+  |---|---|
+  | `completed` (同期実行) | `duration_ms` = `totalDurationMs` (無ければ payload の `duration_ms`) |
+  | `async_launched` / `teammate_spawned` など | `launch_duration_ms` = payload の `duration_ms` |
+  | status 無し (古い版) | `duration_ms` = payload の `duration_ms` |
+  | PostToolUseFailure | `launch_duration_ms` = payload の `duration_ms` |
+
+- 本 field の導入前に記録された event は `subagent_id` を持たず、非同期起動でも `duration_ms` に
+  起動処理の時間が入っている。補正はしない。
 
 ### `subagent_stop` 注意
 
@@ -122,6 +141,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
   集約する idempotent 保証。live hook (`hooks/record_assistant_usage.py`) と
   rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema / 同 dedup key を
   使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
+  Stop と SessionEnd の hook は重なりうるため、live hook は追記の直前に排他 lock を取り、
+  最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。
 - **transcript ↔ event field の key 名マッピング** (intentional な改名):
 
   | transcript の `message.usage.*` | event field |
@@ -151,7 +172,15 @@ dispatch table) も `docs/transcript-format.md` に集約。
   の 2 値。後段集計で軸として使う (= subagent invocation 単位の cost 帰属)。
 - **per-subagent transcript の対象絞り込み**: Issue #93 で確定した
   `subagent_type == ""` filter rule 適用後の **type 入り invocation のみ**
-  処理する (空 type の orphan invocation は除外)。
+  処理する (空 type の orphan invocation は除外)。判定に使う情報源 (Issue #141):
+  - live hook: `subagent_start` / `subagent_lifecycle_start` / `subagent_stop` のいずれかに
+    ある `subagent_id`。組み込みの `web-fetch` は plugin の hook に SubagentStart / SubagentStop が
+    届かないため、`subagent_stop` だけでは漏れる。
+  - rescan: main transcript の `toolUseResult.agentId`、または `agent-<agent_id>.meta.json` の
+    `agentType` (入れ子の subagent は main transcript に現れない)。
+- **収集の時点**: Stop と SessionEnd。Stop の時点で書き込まれていない message (実行中の
+  background subagent、遅れて書かれる transcript の末尾) は、次の Stop か SessionEnd で拾う。
+  SessionEnd が発火せずに終わった session や、SessionEnd より後に書かれた分は rescan で補う。
 - **drop 条件 (silent skip)**:
   - `message_id` 欠損 → drop。dedup key を作れないため
   - timestamp parse 失敗 / 空 → drop

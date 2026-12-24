@@ -23,7 +23,7 @@
 
     [Claude Code transcript]                     ← 観測源 (message.usage)
          │
-         │  Stop hook → hooks/record_assistant_usage.py
+         │  Stop / SessionEnd hook → hooks/record_assistant_usage.py
          ▼
     [usage.jsonl: assistant_usage event]         ← (1) 収集 / メッセージ単位で永続化
          │
@@ -58,7 +58,7 @@ hooks/record_assistant_usage.py
 
 | ファイル | 役割 |
 |---|---|
-| `hooks/record_assistant_usage.py` | Stop hook で main / per-subagent transcript から `(model, tokens, message_id)` を抽出して `assistant_usage` イベントとして追加。`(session_id, message_id)` で重複は先勝ち |
+| `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で main / per-subagent transcript から `(model, tokens, message_id)` を抽出して `assistant_usage` イベントとして追加。`(session_id, message_id)` で重複は先勝ち |
 | `analyzer/cost.py` | 価格表 (`MODEL_PRICING`) + 1 件 cost (`calculate_message_cost`) + session cost (`calculate_session_cost`) + session 行を組み立て (`aggregate_session_breakdown`)。|
 | `dashboard/server.py` | `build_dashboard_data` から `aggregate_session_breakdown` を呼んで `/api/data` の `session_breakdown` 配列を返す |
 

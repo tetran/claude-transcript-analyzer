@@ -104,6 +104,33 @@ class TestAppendDerivedEvent:
         assert _read_lines(tmp_path / "usage.jsonl") == [{"event_type": "x", "locked_out": True}]
 
 
+class TestAppendSelectedEvents:
+    """PR #145: 複数 event の重複確認と追記を 1 つの排他区間で行う append"""
+
+    def test_appends_only_selected_events(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_selected_events(
+            data_file, [{"n": 1}, {"n": 2}, {"n": 3}], lambda events: events[1:]
+        )
+        assert _read_lines(data_file) == [{"n": 2}, {"n": 3}]
+
+    def test_nothing_selected_writes_nothing(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_selected_events(data_file, [{"n": 1}], lambda events: [])
+        assert _read_lines(data_file) == []
+
+    def test_lock_failure_keeps_every_event_in_alerts(self, tmp_path, fresh_append_module, monkeypatch):
+        def fail(*_args, **_kwargs):
+            raise OSError("lock failed")
+
+        monkeypatch.setattr(fresh_append_module._lock, "acquire_exclusive", fail)
+        fresh_append_module.append_selected_events(
+            tmp_path / "usage.jsonl", [{"n": 1}, {"n": 2}], lambda events: events
+        )
+        alerts = _read_lines(tmp_path / "health_alerts.jsonl")
+        assert [a["event_payload"] for a in alerts] == [{"n": 1}, {"n": 2}]
+
+
 # ---------------------------------------------------------------------------
 # TestArchiveContention: archive job (LOCK_EX) と並行 — 5 retry × 100ms で待機後成功
 # ---------------------------------------------------------------------------

@@ -234,6 +234,8 @@ cutoff には `now - timedelta(days=N)` (rolling) を使う。既存 `cutoff_30d
 
 ### 3-stage inclusive filter — paired event の境界取りこぼし防止
 
+以下の時間窓は agent ID の無い旧 event の条件である。ID がある event は、同じ ID の 1 回の実行をまとめて再 include する (`subagent-invocation-pairing.md`)。
+
 `subagent_start ↔ subagent_lifecycle_start` (`INVOCATION_MERGE_WINDOW_SECONDS = 1.0` 内) や `subagent_start ↔ subagent_stop` (`start_ts ≤ stop_ts < next_start_ts` semantics) のような pair-windowed event は、**naive timestamp filter だけ** では片側が cutoff の外側に落ちて pair が壊れ、`_build_invocations` が lifecycle-only invocation と誤判定して `failure_rate` / `avg_duration_ms` / kinds-total が silent に drift する。
 
 ```

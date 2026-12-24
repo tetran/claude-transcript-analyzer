@@ -82,7 +82,7 @@ __INCLUDE_STYLES__
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-rank-sub" data-help-id="hp-rank-sub">?</button>
               <span class="help-pop" id="hp-rank-sub" role="tooltip" data-place="right">
                 <span class="pop-ttl">Subagent 利用ランキング</span>
-                <span class="pop-body">PostToolUse(Task|Agent) を invocation 単位で集計。SubagentStart 補助観測と timestamp マージで <code>1 invocation = 1 件</code> に dedup。avg は SubagentStop の end-to-end 所要時間（fallback で start.duration_ms）。</span>
+                <span class="pop-body">PostToolUse(Task|Agent) を呼び出し単位で集計。同じ agent ID の SubagentStart とは <code>1 invocation = 1 件</code> に dedup。再開された subagent は、実行のたびに 1 件と数える。avg は実行時間の平均で、開始から SubagentStop までを測る（同期実行は PostToolUse が返す実行時間）。実行中や SubagentStop が届かなかった呼び出しは平均に含めない。agent ID の記録が無い過去の呼び出しは、1 秒以内に届いた SubagentStart と 1 件にまとめ、所要時間は当時の記録値のまま。</span>
               </span>
             </span>
           </div>
@@ -277,7 +277,7 @@ __INCLUDE_STYLES__
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-percentile" data-help-id="hp-percentile">?</button>
               <span class="help-pop" id="hp-percentile" role="tooltip" data-place="right">
                 <span class="pop-ttl">所要時間 (percentile)</span>
-                <span class="pop-body">subagent_type ごとの呼び出し所要時間を p50 / p90 / p99 で集計。<strong>p99 は最遅 1% の閾値</strong>。平均だけでは見えない、裾の長い分布 (long tail) を確認できる。計算手法は <code>statistics.quantiles(method="inclusive")</code> = Excel <code>PERCENTILE.INC</code> 等価 (線形補間)。所要時間サンプル数が 1 のときは全 percentile が同値、0 のときは「-」。</span>
+                <span class="pop-body">subagent_type ごとの呼び出し所要時間を p50 / p90 / p99 で集計。<strong>p99 は最遅 1% の閾値</strong>。平均だけでは見えない、裾の長い分布 (long tail) を確認できる。計算手法は <code>statistics.quantiles(method="inclusive")</code> = Excel <code>PERCENTILE.INC</code> 等価 (線形補間)。実行中など、所要時間が分からない呼び出しは含めない。所要時間サンプル数が 1 のときは全 percentile が同値、0 のときは「-」。</span>
               </span>
             </span>
           </div>

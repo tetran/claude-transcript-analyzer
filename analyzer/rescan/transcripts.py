@@ -226,50 +226,55 @@ def _derive_session_metadata(path: Path) -> tuple[str, str]:
     return "", ""
 
 
-# NOTE: live-hook (record_assistant_usage._scan_existing_state) derives valid_agent_ids
-# from `subagent_stop` events in usage.jsonl, not from main-transcript Task block .id.
-# For transcripts predating reliable tool_use_id population, rescan may undercount
-# per-subagent files that live-hook would have collected. This is Option A strict
-# adherence — see docs/plans/104-rescan-cost.md §5 R2.
 def derive_valid_agent_ids_from_transcript(main_transcript_path: Path) -> set[str]:
-    """main transcript の Task/Agent block から valid_agent_ids を構築する。
+    """main transcript の Agent 呼び出しから valid_agent_ids を構築する。
 
-    Issue #93 filter: subagent_type != "" の block の id のみ収集。
+    tool_use block の id (`toolu_...`) は agent id ではない。tool_result 行の
+    `toolUseResult.agentId` を、呼び出し側の subagent_type と結び付ける。
+    Issue #93 filter: subagent_type != "" の呼び出しだけを対象にする。
     """
-    valid_ids: set[str] = set()
-    if not main_transcript_path.exists():
-        return valid_ids
     try:
-        text = main_transcript_path.read_text(encoding="utf-8")
+        text = main_transcript_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return valid_ids
+        return set()
+    typed_tool_use_ids: set[str] = set()
+    agent_id_by_tool_use_id: dict[str, str] = {}
     for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
         try:
             row = json.loads(line)
         except (json.JSONDecodeError, ValueError):
             continue
-        if row.get("type") != "assistant":
-            continue
-        content = row.get("message", {}).get("content", [])
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") != "tool_use":
-                continue
-            if block.get("name") not in SUBAGENT_TOOL_NAMES:
-                continue
-            subagent_type = (block.get("input") or {}).get("subagent_type", "")
-            if not subagent_type:
-                continue  # Issue #93 filter
-            agent_id = block.get("id", "")
-            if agent_id:
-                valid_ids.add(agent_id)
-    return valid_ids
+        content = (row.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        for block in blocks:
+            if block.get("type") == "tool_use" and block.get("name") in SUBAGENT_TOOL_NAMES:
+                if (block.get("input") or {}).get("subagent_type"):
+                    typed_tool_use_ids.add(block.get("id", ""))
+        result = row.get("toolUseResult")
+        agent_id = result.get("agentId") if isinstance(result, dict) else None
+        if isinstance(agent_id, str) and agent_id:
+            for block in blocks:
+                if block.get("type") == "tool_result":
+                    agent_id_by_tool_use_id[block.get("tool_use_id", "")] = agent_id
+    return {
+        agent_id for tool_use_id, agent_id in agent_id_by_tool_use_id.items()
+        if tool_use_id in typed_tool_use_ids
+    }
+
+
+def _has_typed_meta(subagent_transcript_path: Path) -> bool:
+    """`agent-<id>.meta.json` に agentType があるか。
+
+    main transcript に呼び出しが残らない入れ子の subagent と、subagent_type を省略した
+    呼び出しは、meta からしか判別できない。
+    """
+    try:
+        meta = json.loads(
+            subagent_transcript_path.with_suffix(".meta.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return False
+    return isinstance(meta, dict) and bool(meta.get("agentType"))
 
 
 def scan_assistant_usage_for_session(
@@ -299,7 +304,9 @@ def scan_assistant_usage_for_session(
     if sa_dir.is_dir():
         for sa_file in sorted(sa_dir.glob("agent-*.jsonl")):
             agent_id = agent_id_from_filename(sa_file)
-            if not agent_id or agent_id not in valid_agent_ids:
+            if not agent_id:
+                continue
+            if agent_id not in valid_agent_ids and not _has_typed_meta(sa_file):
                 continue
             for ev in extract_assistant_usage(
                 sa_file,

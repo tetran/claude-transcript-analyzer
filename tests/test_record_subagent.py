@@ -267,6 +267,64 @@ class TestPostToolUseSubagentMetaFields:
         assert ev["success"] is True
 
 
+class TestPostToolUseAgentResponse:
+    """Issue #137: tool_response の agentId と、実行時間 / 起動処理時間の区別"""
+
+    def _record(self, tmp_path, tool_response, **overrides):
+        usage_file = str(tmp_path / "usage.jsonl")
+        stdin = {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Agent",
+            "tool_input": {"subagent_type": "Explore", "prompt": "..."},
+            "tool_response": tool_response,
+            "tool_use_id": "toolu_01XYZ",
+            "duration_ms": 10,
+            "session_id": "s1",
+            "cwd": "/projects/chirper",
+            **overrides,
+        }
+        assert run_script(stdin, usage_file).returncode == 0
+        return read_events(usage_file)[0]
+
+    def test_completed_run_records_agent_id_and_run_duration(self, tmp_path):
+        ev = self._record(tmp_path, {
+            "status": "completed", "agentId": "ad0bcda7e68431379",
+            "totalDurationMs": 220000, "totalTokens": 1234,
+        }, duration_ms=220050)
+        assert ev["subagent_id"] == "ad0bcda7e68431379"
+        assert ev["duration_ms"] == 220000
+        assert "launch_duration_ms" not in ev
+
+    def test_completed_run_without_total_uses_tool_duration(self, tmp_path):
+        ev = self._record(tmp_path, {"status": "completed", "agentId": "a1"}, duration_ms=5000)
+        assert ev["duration_ms"] == 5000
+
+    def test_async_launch_does_not_record_run_duration(self, tmp_path):
+        ev = self._record(tmp_path, {
+            "isAsync": True, "status": "async_launched", "agentId": "ad0bcda7e68431379",
+        })
+        assert ev["subagent_id"] == "ad0bcda7e68431379"
+        assert ev["launch_duration_ms"] == 10
+        assert "duration_ms" not in ev
+
+    def test_teammate_launch_does_not_record_run_duration(self, tmp_path):
+        ev = self._record(tmp_path, {"status": "teammate_spawned"})
+        assert ev["launch_duration_ms"] == 10
+        assert "duration_ms" not in ev
+        assert "subagent_id" not in ev
+
+    def test_nested_launch_records_child_id_not_parent_id(self, tmp_path):
+        # 共通入力の agent_id は hook が発火した側 (= 親 subagent)
+        ev = self._record(tmp_path, {"status": "async_launched", "agentId": "child"},
+                          agent_id="parent", agent_type="general-purpose")
+        assert ev["subagent_id"] == "child"
+        assert ev["subagent_type"] == "Explore"
+
+    def test_non_string_agent_id_is_not_recorded(self, tmp_path):
+        ev = self._record(tmp_path, {"status": "completed", "agentId": None})
+        assert "subagent_id" not in ev
+
+
 class TestSubagentStartEvent:
     """SubagentStart フックイベントのテスト。
     観測冗長性を保ちつつ count の二重計上を避けるため、
@@ -291,6 +349,14 @@ class TestSubagentStartEvent:
         assert ev["project"] == "chirper"
         assert ev["session_id"] == "abc123"
         assert "timestamp" in ev
+
+    def test_agent_id_is_recorded(self, tmp_path):
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script({
+            "hook_event_name": "SubagentStart", "agent_type": "Explore",
+            "agent_id": "ad0bcda7e68431379", "session_id": "s1", "cwd": "/projects/chirper",
+        }, usage_file)
+        assert read_events(usage_file)[0]["subagent_id"] == "ad0bcda7e68431379"
 
     def test_subagent_start_general_purpose(self, tmp_path):
         usage_file = str(tmp_path / "usage.jsonl")
@@ -483,7 +549,8 @@ class TestPostToolUseFailureSubagent:
         assert ev["subagent_type"] == "Explore"
         assert ev["success"] is False
         assert ev["error"] == "Subagent crashed"
-        assert ev["duration_ms"] == 1234
+        assert ev["launch_duration_ms"] == 1234
+        assert "duration_ms" not in ev
         assert ev["tool_use_id"] == "toolu_01XYZ"
         assert ev["project"] == "chirper"
         assert ev["session_id"] == "s1"
