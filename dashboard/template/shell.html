@@ -82,7 +82,7 @@ __INCLUDE_STYLES__
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-rank-sub" data-help-id="hp-rank-sub">?</button>
               <span class="help-pop" id="hp-rank-sub" role="tooltip" data-place="right">
                 <span class="pop-ttl">Subagent 利用ランキング</span>
-                <span class="pop-body">PostToolUse(Task|Agent) を呼び出し単位で集計。1 秒以内に届いた SubagentStart とは <code>1 invocation = 1 件</code> に dedup。avg は実行時間の平均で、開始から SubagentStop までを測る（同期実行は PostToolUse が返す実行時間）。実行中や SubagentStop が届かなかった呼び出しは平均に含めない。agent ID の記録が無い過去の呼び出しは、当時の記録値のまま。</span>
+                <span class="pop-body">PostToolUse(Task|Agent) を呼び出し単位で集計。同じ agent ID の SubagentStart とは <code>1 invocation = 1 件</code> に dedup。再開された subagent は、実行のたびに 1 件と数える。avg は実行時間の平均で、開始から SubagentStop までを測る（同期実行は PostToolUse が返す実行時間）。実行中や SubagentStop が届かなかった呼び出しは平均に含めない。agent ID の記録が無い過去の呼び出しは、1 秒以内に届いた SubagentStart と 1 件にまとめ、所要時間は当時の記録値のまま。</span>
               </span>
             </span>
           </div>

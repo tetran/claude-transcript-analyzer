@@ -35,7 +35,7 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 030e6a69e77e: v0.8.3 release / footer bump
 # - 14384aabadb1: v0.8.4 release / footer bump
 # - b77e3abf0fe9: Issue #139 hp-tokens の cache 単価説明
-EXPECTED_TEMPLATE_SHA256 = "f2cd7184dc981d5a18f7ba90122eb58ffbf0dd5f1c0a2ceaba8c9dc5fc0a1316"
+EXPECTED_TEMPLATE_SHA256 = "d0a70935dfcec5e366c22a0dc538bf194dfe71828ebbe11cf6407f55a71367cf"
 
 
 def _load_dashboard_module(tmp_path: Path):
