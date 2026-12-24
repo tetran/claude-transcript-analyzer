@@ -14,8 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analyzer.rescan.transcripts import (  # noqa: E402
     DATA_FILE,
+    RescanAborted,
+    UnreadableFiles,
     overwrite_events,
     scan_all,
+    select_for_overwrite,
     write_events_with_dedup,
 )
 
@@ -36,7 +39,9 @@ def main() -> None:
         action="store_true",
         help=(
             "Discard usage.jsonl and rebuild it from transcripts. Loses records that transcripts "
-            "do not have and records written while scanning; close Claude Code sessions first"
+            "do not have, skills and subagents launched inside subagents, and records written "
+            "while scanning; close Claude Code sessions first. Refuses to run if a transcript "
+            "cannot be read or there is nothing to write"
         ),
     )
     parser.add_argument(
@@ -56,14 +61,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    events = scan_all(args.transcripts_dir)
+    unreadable = UnreadableFiles()
+    events = scan_all(args.transcripts_dir, unreadable)
 
-    if args.dry_run:
-        print(f"Found {len(events)} events (dry-run, not writing)")
-        return
-
-    write = overwrite_events if args.overwrite else write_events_with_dedup
-    written = write(events, DATA_FILE)
+    try:
+        if args.dry_run:
+            if args.overwrite:
+                select_for_overwrite(events, DATA_FILE, unreadable.paths)
+            print(f"Found {len(events)} events (dry-run, not writing)")
+            return
+        written = (
+            overwrite_events(events, DATA_FILE, unreadable.paths) if args.overwrite
+            else write_events_with_dedup(events, DATA_FILE)
+        )
+    except RescanAborted as e:
+        sys.exit(f"ERROR: {e}. Nothing was written to {DATA_FILE}")
     print(f"Wrote {written} of {len(events)} events to {DATA_FILE}")
 
 

@@ -374,7 +374,7 @@ class TestOverwriteEvents:
         out = tmp_path / "usage.jsonl"
         out.write_text(json.dumps(self._make_event("old-skill")) + "\n", encoding="utf-8")
 
-        rs.overwrite_events([self._make_event("new-skill")], out)
+        rs.overwrite_events([self._make_event("new-skill")], out, [])
 
         events = read_events(out)
         assert len(events) == 1
@@ -382,13 +382,13 @@ class TestOverwriteEvents:
 
     def test_overwrite_events_creates_parent_directory(self, tmp_path):
         nested = tmp_path / "a" / "b" / "c" / "usage.jsonl"
-        rs.overwrite_events([self._make_event("skill-x")], nested)
+        rs.overwrite_events([self._make_event("skill-x")], nested, [])
         assert nested.exists()
 
     def test_overwrite_events_writes_valid_jsonl(self, tmp_path):
         out = tmp_path / "usage.jsonl"
         events = [self._make_event("skill-a"), self._make_event("skill-b")]
-        rs.overwrite_events(events, out)
+        rs.overwrite_events(events, out, [])
 
         lines = out.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 2

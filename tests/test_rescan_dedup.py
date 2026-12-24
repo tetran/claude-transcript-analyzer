@@ -477,3 +477,104 @@ class TestOverwrite:
         self._overwrite(projects)
         assert usage_file.stat().st_ino != before
         assert [p.name for p in usage_file.parent.glob("*.tmp")] == []
+
+
+def _run_cli(projects: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(_SCRIPT), "--transcripts-dir", str(projects), *args],
+        capture_output=True, text=True, encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+
+
+_EXISTING = b'{"event_type": "notification"}\n{"unfinished'
+
+
+class TestOverwriteRefused:
+    """元の記録を捨てる前提が崩れているときは、usage.jsonl を 1 byte も変えずに失敗する"""
+
+    @pytest.fixture(autouse=True)
+    def existing(self, usage_file):
+        usage_file.parent.mkdir(parents=True)
+        usage_file.write_bytes(_EXISTING)
+
+    def _assert_refused(self, projects: Path, usage_file: Path, *named: Path) -> None:
+        for args in (["--overwrite"], ["--overwrite", "--dry-run"]):
+            result = _run_cli(projects, *args)
+            assert result.returncode == 1
+            assert "ERROR" in result.stderr
+            assert "Traceback" not in result.stderr
+            for path in named:
+                assert str(path) in result.stderr
+            assert usage_file.read_bytes() == _EXISTING
+            assert list(usage_file.parent.glob("*.tmp")) == []
+
+    def test_transcripts_dir_does_not_exist(self, projects, usage_file):
+        self._assert_refused(projects, usage_file, projects)
+
+    def test_no_event_in_transcripts(self, projects, usage_file):
+        _write_transcript(projects, [])
+        self._assert_refused(projects, usage_file)
+
+    def test_every_event_is_already_archived(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        _write_archive(usage_file, scan_all(projects))
+        self._assert_refused(projects, usage_file)
+
+    def test_transcript_is_not_utf8(self, projects, usage_file):
+        _write_transcript(projects, _SESSION)
+        broken = projects / "-p-proj" / "broken.jsonl"
+        broken.write_bytes(b"\xff\xfe\n")
+        self._assert_refused(projects, usage_file, broken)
+
+    @pytest.mark.skipif(
+        os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="requires file permissions",
+    )
+    @pytest.mark.parametrize("target", [
+        "-p-other/s2.jsonl", "-p-other",
+        "-p-proj/s1/subagents/agent-x.jsonl", "-p-proj/s1/subagents/agent-x.meta.json",
+        "-p-proj/s1/subagents",
+    ])
+    def test_unreadable_file_or_directory(self, projects, usage_file, target):
+        _write_transcript(projects, _SESSION)
+        _write_jsonl(projects / "-p-other" / "s2.jsonl", [_message_row("m2", "v1", session="s2")])
+        subagents = projects / "-p-proj" / "s1" / "subagents"
+        _write_jsonl(subagents / "agent-x.jsonl", [_message_row("m3", "v2")])
+        (subagents / "agent-x.meta.json").write_text('{"agentType": "Explore"}', encoding="utf-8")
+        path = projects / target
+        mode = path.stat().st_mode
+        path.chmod(0)
+        try:
+            self._assert_refused(projects, usage_file, path)
+        finally:
+            path.chmod(mode)
+
+
+def _write_archive(usage_file: Path, events: list[dict]) -> Path:
+    path = usage_file.parent / "archive" / "2026-12.jsonl.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        f.writelines(json.dumps(ev) + "\n" for ev in events)
+    return path
+
+
+class TestUnreadableArchive:
+    """archive 済みの分が分からないまま追記すると、その月が重複する"""
+
+    @pytest.mark.parametrize("damage", [
+        lambda content: b"broken" + content[6:],
+        lambda content: content[:len(content) // 2],
+        lambda content: content[:20] + bytes(20) + content[40:],
+    ], ids=["header", "truncated", "body"])
+    @pytest.mark.parametrize("args", [[], ["--overwrite"]])
+    def test_nothing_is_written(self, projects, usage_file, damage, args):
+        _write_transcript(projects, _SESSION)
+        archive = _write_archive(usage_file, scan_all(projects))
+        archive.write_bytes(damage(archive.read_bytes()))
+        usage_file.write_bytes(_EXISTING)
+        result = _run_cli(projects, *args)
+        assert result.returncode == 1
+        assert str(archive) in result.stderr
+        assert "Traceback" not in result.stderr
+        assert usage_file.read_bytes() == _EXISTING

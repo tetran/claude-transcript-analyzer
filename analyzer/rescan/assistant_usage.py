@@ -29,7 +29,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, NamedTuple
+from typing import Callable, Iterator, NamedTuple
 
 from analyzer.hot_append import append_selected_events
 from analyzer.usage_log import Position, parse_events, read_later_lines, read_lines
@@ -88,6 +88,7 @@ def _extract_assistant_usage(
     session_id: str,
     project: str,
     source: str,
+    on_unreadable: Callable[[Path, Exception], None] = lambda path, error: None,
 ) -> Iterator[dict]:
     """transcript の各 line から assistant_usage event 候補を yield する。
 
@@ -102,7 +103,8 @@ def _extract_assistant_usage(
         # 書き込み途中の transcript は末尾が文字の途中で切れることがある。strict だと
         # 読み終えられず、書き終わった行まで失う
         text = transcript_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except OSError as e:
+        on_unreadable(transcript_path, e)
         return
     for line in text.splitlines():
         line = line.strip()
