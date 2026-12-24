@@ -35,7 +35,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
 // 起動できるものは、その場合だけ skill_tool になる。同梱の Skill / Workflow は記録する。
 // 1 回の起動で両 hook が発火しても 1 件だけ記録する (発火順は問わない)。同じ hook の連打は別々に記録する。
 // source は先に記録した hook を示す "submit" / "expansion"。現行の Claude Code では通常 "submit"。
-// skill は source="submit" なら入力されたままの名前、"expansion" なら解決後の名前 (例: "/plugin:name")。
+// skill は source="submit" なら入力されたままの名前、"expansion" なら解決後の名前 (例: "/plugin:name"。
+// 同梱 Skill の別名も解決され、"/review" は "/code-review" になる)。
 // 集計には下の slash_command_pair で読み替えた名前を使う。
 // prompt_id は両 hook の対応付けに使う。payload に無い場合はキーごと省略。
 // 対応付けの条件は docs/transcript-format.md を参照。

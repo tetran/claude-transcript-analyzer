@@ -761,6 +761,13 @@ class TestPromptIdPairing:
             run_script(payload, usage_file)
         return [e["skill"] for e in read_events(usage_file)]
 
+    def _counted_skills(self, tmp_path, *payloads: dict) -> list[str]:
+        """集計で数える、解決後の名前"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        for payload in payloads:
+            run_script(payload, usage_file)
+        return [e["skill"] for e in resolve_slash_commands(read_all_events(usage_file))]
+
     def _write_old_submit(self, usage_file: Path, trailing: str = "") -> None:
         old_event = {
             "event_type": "user_slash_command",
@@ -825,10 +832,50 @@ class TestPromptIdPairing:
             tmp_path, self._expansion("plugin:a"), self._submit("/a")
         )) == 1
 
-    def test_partial_name_match_is_not_paired(self, tmp_path):
+    def test_partial_name_match_is_not_paired_without_prompt_id(self, tmp_path):
         assert len(self._recorded_skills(
-            tmp_path, self._submit("/a"), self._expansion("plugin:not-a")
+            tmp_path, self._submit("/a", None), self._expansion("plugin:not-a", None)
         )) == 2
+
+    @pytest.mark.parametrize("expansion_first", [False, True])
+    def test_alias_is_counted_once_by_its_resolved_name(self, tmp_path, expansion_first):
+        """同梱 Skill の別名 `/review` は、expansion の command_name が `code-review` になる"""
+        payloads = [self._submit("/review"), self._expansion("code-review")]
+        assert self._counted_skills(
+            tmp_path, *(reversed(payloads) if expansion_first else payloads)
+        ) == ["/code-review"]
+
+    def test_alias_is_not_paired_without_prompt_id(self, tmp_path):
+        """名前も prompt_id も一致しなければ、別の起動と区別できない"""
+        assert self._recorded_skills(
+            tmp_path, self._submit("/review", None), self._expansion("code-review", "p1")
+        ) == ["/review", "/code-review"]
+
+    def test_stacked_alias_keeps_both_commands(self, tmp_path):
+        """別名の submit が打ち消す expansion も 1 件だけ"""
+        assert self._counted_skills(
+            tmp_path,
+            self._submit("/review /b"), self._expansion("code-review"), self._expansion("b"),
+        ) == ["/code-review", "/b"]
+
+    @pytest.mark.parametrize("expansions", [("a", "b"), ("b", "a")])
+    @pytest.mark.parametrize("submit_position", [0, 1, 2])
+    def test_stacked_commands_in_any_order(self, tmp_path, expansions, submit_position):
+        payloads = [self._expansion(name) for name in expansions]
+        payloads.insert(submit_position, self._submit("/a /b"))
+        assert sorted(self._counted_skills(tmp_path, *payloads)) == ["/a", "/b"]
+
+    def test_name_match_is_preferred_within_a_prompt(self, tmp_path):
+        """名前の合う相手がいれば、先に記録された別名候補より優先する"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        for payload in (self._expansion("b"), self._expansion("a"), self._submit("/a /b")):
+            run_script(payload, usage_file)
+        pairs = [
+            json.loads(line)
+            for line in Path(usage_file).read_text(encoding="utf-8").splitlines()
+            if "slash_command_pair" in line
+        ]
+        assert [pair["recorded_skill"] for pair in pairs] == ["/a"]
 
     def test_stacked_commands_are_all_recorded(self, tmp_path):
         """`/a /b` は 1 つの prompt_id で expansion が 2 回来る → 2 件"""

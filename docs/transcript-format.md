@@ -251,17 +251,17 @@ transcript では同じ内容が `toolUseResult` に入る。
 
 1. `session_id` が同じで、`source` が**反対側**（同じ hook 同士は連打なので、それぞれ記録する。`source` の無い旧記録は expansion とみなす）
 2. コマンド名が対応する。`/name` と打つと expansion 側だけ `/plugin:name` に解決されることがあるため、この組も一致とみなす
-3. 双方に `prompt_id` があれば、その値が一致する。どちらかに無ければ、`timestamp` の差が 5 秒以内
+3. 双方に `prompt_id` があれば、その値が一致する。どちらかに無ければ、`timestamp` の差が 5 秒以内。`prompt_id` が一致していて、名前の対応する記録が無ければ、2 を満たさなくてもよい（同梱 Skill の別名。`/review` と打つと expansion の `command_name` は `code-review` になる）
 4. まだ他の hook と対応付けられていない（1 件の記録が打ち消す相手は 1 件だけ。`/a /a` や `/a /plugin:a` は 2 件になる）
 
 `prompt_id` は仕様上「処理中のユーザー prompt の識別子」とだけ書かれ、両イベントで同値になるとは明記されていない。v2.1.358 の対話モードと headless の両方で同値になることを実測した。
-`prompt_id` だけでは対応付けられない。対話モードで `/a /b` と続けて打つと、1 つの `prompt_id` に対して submit が 1 回、expansion がコマンドごとに発火するため、名前の照合が要る。
+対話モードで `/a /b` と続けて打つと、1 つの `prompt_id` に対して submit が 1 回、expansion がコマンドごとに発火する。submit が打ち消すのは 1 件だけで、名前の対応する expansion を優先する。
 
 両 hook は別プロセスで動くので、確認と追記は `analyzer/hot_append.py` の `append_derived_event` が 1 つの排他 lock の中で行う。
 
-**解決後の名前**: submit が先に記録した `skill` は入力されたままの名前（`/name`）で、追記のみのログでは書き換えられない。`slash_command_pair` が解決後の名前（`/plugin:name`）を持ち、`analyzer/slash_command.py` の `resolve_slash_commands` が読み替える。dashboard と reports は event の読み込み時に必ずこれを通す。`usage.jsonl` を直接読む新しい読み手も同じ関数を通すこと。
+**解決後の名前**: submit が先に記録した `skill` は入力されたままの名前（`/name`）で、追記のみのログでは書き換えられない。`slash_command_pair` が解決後の名前（`/plugin:name`、別名なら `/code-review`）を持ち、`analyzer/slash_command.py` の `resolve_slash_commands` が読み替える。dashboard と reports は event の読み込み時に必ずこれを通す。`usage.jsonl` を直接読む新しい読み手も同じ関数を通すこと。
 
-> **既知の制約**: `prompt_id` が無い環境で、submit だけが発火した起動と expansion だけが発火した同名の起動が 5 秒以内に続くと、1 回の起動とみなして 1 件少なく数える。
+> **既知の制約**: `prompt_id` が無い環境では、別名の起動は 2 件になる。また、submit だけが発火した起動と expansion だけが発火した同名の起動が 5 秒以内に続くと、1 回の起動とみなして 1 件少なく数える。
 >
 > **設計時の判断ルール**: write-time dedup を入れる前に「downstream の任意の count metric が 5% skip されたら何が壊れるか」を必ず先に問う。「count metric が壊れる」が答えなら write-time dedup を採用せず record + mark に倒す。schema 変更は rescan_transcripts / dashboard / exporter まで波及するため、**現 PR で fix せず次バージョンスコープに defer する**判断も併せて取る（後からの schema 変更コストの方が、確定的な undercount 1 ケースより高い）。
 
