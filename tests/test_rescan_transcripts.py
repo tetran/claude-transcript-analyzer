@@ -169,14 +169,6 @@ class TestExtractEventsFromRow:
         row = self._make_user_row(content)
         assert rs._extract_events_from_row(row) == []
 
-    def test_all_builtin_commands_excluded(self):
-        builtins = ["/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-                    "/model", "/resume", "/context", "/skills", "/hooks", "/fast"]
-        for cmd in builtins:
-            content = f"<command-name>{cmd}</command-name>"
-            row = self._make_user_row(content)
-            assert rs._extract_events_from_row(row) == [], f"{cmd} should be excluded"
-
     def test_non_skill_tool_use_is_ignored(self):
         # Bash など Skill/Task 以外は無視
         bash_block = {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}

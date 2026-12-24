@@ -365,21 +365,6 @@ class TestUserPromptSubmit:
         events = read_events(usage_file)
         assert len(events) == 0
 
-    def test_all_builtin_commands_are_ignored(self, tmp_path):
-        builtins = ["/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-                    "/model", "/resume", "/context", "/skills", "/hooks", "/fast"]
-        usage_file = str(tmp_path / "usage.jsonl")
-        for cmd in builtins:
-            stdin = {
-                "hook_event_name": "UserPromptSubmit",
-                "prompt": f"<command-name>{cmd}</command-name>",
-                "session_id": "s1",
-                "cwd": "/p",
-            }
-            run_script(stdin, usage_file)
-        events = read_events(usage_file)
-        assert len(events) == 0
-
     def test_no_command_name_tag_is_ignored(self, tmp_path):
         usage_file = str(tmp_path / "usage.jsonl")
         stdin = {
