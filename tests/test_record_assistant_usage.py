@@ -11,6 +11,7 @@
 - naive timestamp / 欠損 message_id の silent skip
 """
 import json
+import subprocess
 import sys
 import os
 import tempfile
@@ -400,6 +401,21 @@ class TestConcurrentHooks(_BaseFixture):
         with self._call_before_reading_transcript(finish_line):
             self.run_hook(self.make_payload())
         self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
+
+class TestUnreadableUsageLog(_BaseFixture):
+    def test_nothing_is_recorded_and_the_stop_hook_stays_silent(self):
+        # directory は、どの OS でも読み取りが OSError (FileNotFoundError 以外) になる
+        self.usage_file.unlink(missing_ok=True)
+        self.usage_file.mkdir()
+        _write_jsonl(self.transcript, [_assistant_record("m1", "2026-05-01T10:00:00.000Z")])
+        hook = Path(__file__).resolve().parents[1] / "hooks" / "record_assistant_usage.py"
+        result = subprocess.run(
+            [sys.executable, str(hook)], input=json.dumps(self.make_payload()),
+            capture_output=True, text=True,
+            env={**os.environ, "USAGE_JSONL": str(self.usage_file)},
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
 
 class TestDedupByMessageId(_BaseFixture):

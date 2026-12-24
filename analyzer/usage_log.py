@@ -24,7 +24,12 @@ class LaterLines(NamedTuple):
 
 
 def read_lines(data_file: Path) -> tuple[list[bytes], Position]:
-    """完全な行だけを返す。lock 無しで読むと、末尾は他の hook が書きかけの行かもしれない。"""
+    """完全な行だけを返す。lock 無しで読むと、末尾は他の hook が書きかけの行かもしれない。
+
+    file が無い場合だけを「記録なし」とする。他の OSError (Windows で差し替えと重なったときの
+    PermissionError など) まで空とみなすと、記録済みの分をすべて重複させる。live hook はその回の
+    記録を見送るが、transcript に残っているので、次の Stop か rescan で戻る。
+    """
     try:
         with data_file.open("rb") as f:
             inode = os.fstat(f.fileno()).st_ino
