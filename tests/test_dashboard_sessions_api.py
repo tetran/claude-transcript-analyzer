@@ -314,6 +314,48 @@ class TestSessionBreakdownExcludesEmpty(unittest.TestCase):
         self.assertEqual(len(sb), 0)
 
 
+class TestSyntheticMessagesExcluded(unittest.TestCase):
+    """Issue #149: `<synthetic>` (API を呼んでいない message) は、記録済みでも集計に入れない。"""
+
+    NOW = datetime(2026, 5, 10, tzinfo=timezone.utc)
+
+    def _build(self, events, **kwargs):
+        from server import build_dashboard_data
+        return build_dashboard_data(events, now=self.NOW, **kwargs)
+
+    def test_session_row_ignores_synthetic(self):
+        real = [
+            _session_start("s1", "p", "2026-05-09T10:00:00+00:00"),
+            _au("s1", "p", "2026-05-09T10:05:00+00:00", tier="standard"),
+        ]
+        synthetic = _au("s1", "p", "2026-05-09T10:06:00+00:00", model="<synthetic>",
+                        in_t=1_000_000, out_t=1_000_000, cr=1_000_000, cc=1_000_000, tier="batch")
+        self.assertEqual(
+            self._build(real + [synthetic])["session_breakdown"],
+            self._build(real)["session_breakdown"],
+        )
+
+    def test_synthetic_only_session_excluded_from_rows_but_counted_in_total(self):
+        result = self._build([
+            _session_start("s1", "p", "2026-05-09T10:00:00+00:00"),
+            _au("s1", "p", "2026-05-09T10:05:00+00:00", model="<synthetic>"),
+        ])
+        self.assertEqual(result["session_breakdown"], [])
+        self.assertEqual(result["session_stats"]["total_sessions"], 1)
+
+    def test_synthetic_in_period_does_not_make_session_active(self):
+        started_before_period = [
+            _session_start("s1", "p", "2026-04-20T10:00:00+00:00"),
+            _au("s1", "p", "2026-04-20T10:05:00+00:00"),
+        ]
+        for model, expected in (("<synthetic>", 0), ("claude-opus-5", 1)):
+            with self.subTest(model=model):
+                in_period = _au("s1", "p", "2026-05-09T10:00:00+00:00", model=model)
+                result = self._build(started_before_period + [in_period], period="7d")
+                self.assertEqual(len(result["session_breakdown"]), expected)
+                self.assertEqual(result["session_stats"]["total_sessions"], expected)
+
+
 class TestSessionBreakdownEmptyExcludeIntegration(unittest.TestCase):
     """Issue #109: empty session 除外が build_dashboard_data 経由で
     `/api/data` / export_html / live SSE / demo fixture すべての消費者に

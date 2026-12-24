@@ -148,6 +148,15 @@ class TestStopHookEmitsAssistantUsage(_BaseFixture):
         self.assertEqual(ev["cache_read_tokens"], 89)
         self.assertEqual(ev["cache_creation_tokens"], 10)
 
+    def test_synthetic_message_recorded_as_is(self):
+        """`<synthetic>` は記録し、集計側で除く (Issue #149)"""
+        _write_jsonl(self.transcript, [
+            _assistant_record("syn_1", "2026-05-01T10:00:01.000Z", model="<synthetic>",
+                              input_tokens=0, output_tokens=0),
+        ])
+        self.run_hook(self.make_payload())
+        self.assertEqual([ev["model"] for ev in self.assistant_usage_events()], ["<synthetic>"])
+
     def test_user_records_ignored(self):
         _write_jsonl(self.transcript, [
             _user_record("2026-05-01T10:00:00.000Z"),

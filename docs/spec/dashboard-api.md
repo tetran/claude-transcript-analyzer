@@ -855,7 +855,8 @@ Overview の KPI (sessions / resume rate / compactions / permission gate) が使
 
 ### period 指定時の数え方
 
-`total_sessions` は「period 内に `session_end` 以外の event が 1 件以上あり、`session_start` を観測した session」の数。
+`total_sessions` は「period 内に活動を表す event が 1 件以上あり、`session_start` を観測した session」の数。
+活動を表す event は、`session_end` と、`model` が `<synthetic>` の `assistant_usage` を除くすべての event。
 `session_start` 自体は period より前でもよい。
 
 | period より前 | period 内 | `total_sessions` | `resume_count` |
@@ -864,6 +865,7 @@ Overview の KPI (sessions / resume rate / compactions / permission gate) が使
 | `startup` | compact (`compact_start`、`source="compact"`) のみ | 1 | 0 |
 | `startup` | `assistant_usage` など、`session_start` / `session_end` 以外の event がある | 1 | 0 |
 | `startup` | `session_end` のみ | 0 | 0 |
+| `startup` | `<synthetic>` の `assistant_usage` のみ | 0 | 0 |
 | なし | `startup` → `session_end` | 1 | 0 |
 | `startup` → `resume` | `assistant_usage` など、`session_start` / `session_end` 以外の event がある | 1 | 0 |
 | `startup` → `resume` | なし | 0 | 0 |
@@ -874,6 +876,8 @@ period 内の `session_start` だけに絞らない理由: period より前に�
 
 `session_end` を除く理由: 放置していた session を閉じただけで、その period の件数が
 増えてしまうため。`session_end` だけの session は `session_breakdown` にも出ない。
+
+`<synthetic>` を除く理由: API を呼んでおらず、`session_breakdown` でも応答として数えないため (Issue #149)。
 
 ### 他の panel の件数との関係
 
@@ -920,12 +924,16 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
   `subagent_*` event (subagent_count 算出用)。`build_dashboard_data` は
   **`period_events_raw` 経由**で渡す (= `assistant_usage` は
   `_filter_usage_events` の対象外)
+- `model` が `<synthetic>` の `assistant_usage` は、`models` / `tokens` / `estimated_cost_usd` /
+  `service_tier_breakdown` のどれにも入れない (Issue #149、`analyzer.cost.is_model_usage()`)。
+  以下、本節の `assistant_usage` は `<synthetic>` を除いたものを指す
 - `started_at`: `session_start.timestamp` (ISO 8601 UTC `+00:00`)。`session_start`
   を持たない orphan session は配列に含めない
 - `ended_at` / `duration_seconds`: `session_end` 不在の active session では
   両方とも `null` (= UI 側「進行中」pill の trigger)
 - `models`: `{model_name: assistant_usage event 数}`。1 session 内の `/model`
-  切替も per-message 単位で正しく count される
+  切替も per-message 単位で正しく count される。key は raw model 名のままで、UI は family で
+  表示する (`fable` は Mythos を含む)
 - `tokens`: 4 dimension の session 内合計 (`int`)。`cache_creation` は 5m + 1h の
   合計で、TTL 内訳は出力しない
 - `estimated_cost_usd`: model 別 rate 適用 → reduce 合算 (=
@@ -975,7 +983,9 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 
 - `assistant_usage` event を 1 件も持たない session (= 起動直後 `/exit` /
   builtin command のみで終了 / session_start 直後の abort) は
-  **session_breakdown 配列から除外** する
+  **session_breakdown 配列から除外** する。`<synthetic>` しか持たない session (= 最初の応答が
+  API エラーだった場合など) も同じ (Issue #149)。どちらも `total_sessions` には含まれる
+  (`period` 指定時は上記「period 指定時の数え方」に従う)
 - 除外は `aggregate_session_breakdown` 内で row pool 構築時に行うので、
   `/api/data` / `export_html` / live SSE / `build_demo_fixture.py` /
   `build_surface_fixture.py` の **すべての消費者に透過に効く**
@@ -1016,11 +1026,15 @@ messages × cost の二軸 distribution を返す。
 
 - 入力: `period_events_raw` (= `session_breakdown` と同じ period 適用済 events)
 - filter: `event_type == "assistant_usage"` のみ。`session_start` / `skill_tool` /
-  `subagent_start` 等は除外
+  `subagent_start` 等は除外。`model` が `<synthetic>` の event も除外し、`messages` /
+  `cost_usd` / 両方の total (= 割合の分母) に入れない (Issue #149)
 - family rollup: 各 event の `model` を `analyzer.cost.infer_model_family()` で
   family 文字列に解決 (substring match `fable` → `opus` → `haiku` → `sonnet` の優先順、
-  未知 model は sonnet fallback)。client 側の `inferModelFamily`
-  (`45_renderers_sessions.js`) と semantics を 1:1 一致
+  未知 model は sonnet fallback、`<synthetic>` は `None`)。client 側の `inferModelFamily`
+  (`45_renderers_sessions.js`) と semantics を 1:1 一致させ、両方を同じ入力表
+  (`tests/_model_family_cases.py`) でテストする
+- **`fable` は Mythos を含む** (Issue #149)。単価が同世代の Fable と同じで、提供先も限られるため、
+  独立した family にしない
 - per-event cost: `analyzer.cost.calculate_message_cost(model, in, out, cr, cc, cc_1h)`
   と同じ rate 表 (= 価格表 drift しない)
 - 各 family の `messages` / `cost_usd` を sum、`messages_pct` / `cost_pct` は
@@ -1054,7 +1068,8 @@ family 数が 0〜3 でも `families` は **必ず 4 行** (未出現 family は
 
 raw model 名は output に出さない (= family のみ rollup 出力)。未知 model は
 `infer_model_family` の最後の `return "sonnet"` で sonnet 行に集計、cost は
-`calculate_message_cost` の `DEFAULT_PRICING` (sonnet-4-6) で推計。
+`calculate_message_cost` の `DEFAULT_PRICING` (sonnet-4-6) で推計。`<synthetic>` は未知 model
+ではなく、モデルではない値として集計から除く。
 
 ### Period 連動
 

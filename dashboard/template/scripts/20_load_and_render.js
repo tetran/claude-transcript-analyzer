@@ -53,7 +53,7 @@
       s: 'ディレクトリ単位', cls: 'c-peach',
       helpTtl: 'プロジェクト数', helpBody: '利用が観測されたプロジェクト（cwd 単位）。同じディレクトリ配下のセッションは同一プロジェクトとして集計。' },
     { id: 'kpi-sess', k: 'sessions', v: ss.total_sessions || 0, cls: 'c-peri',
-      helpTtl: 'セッション数', helpBody: 'SessionStart hook で開始を観測した session の数。同じ <code>session_id</code> は 1 件と数え、Resume や Compact では増えない。開始が集計期間より前でも、期間内に終了以外の記録があれば含める。' },
+      helpTtl: 'セッション数', helpBody: 'SessionStart hook で開始を観測した session の数。同じ <code>session_id</code> は 1 件と数え、Resume や Compact では増えない。開始が集計期間より前でも、期間内に終了と <code>&lt;synthetic&gt;</code> (API を呼ばずに作られた message) 以外の記録があれば含める。' },
     { id: 'kpi-resume', k: 'resume rate', v: ss.total_sessions ? Math.round((ss.resume_rate||0)*100)+'%' : '--', sm: true, cls: 'c-mute',
       helpTtl: 'Resume 率', helpBody: '集計期間内に 1 回以上 Resume された session の割合（SessionStart hook の <code>source="resume"</code>）。同じ session を何度 Resume しても 1 件と数える。分母は sessions の件数。' },
     { id: 'kpi-compact', k: 'compactions', v: ss.compact_count || 0, sm: true, cls: 'c-mute',

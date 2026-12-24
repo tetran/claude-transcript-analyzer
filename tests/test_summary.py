@@ -401,6 +401,19 @@ class TestPrintReportIncludeCost:
         cost_section = stdout[stdout.find("Top 10 sessions"):]
         assert cost_section.count("session_") == 10
 
+    def test_summary_include_cost_ignores_synthetic(self, tmp_path):
+        real = _session_with_usage("real", "proj", "2026-05-01T09:59:00+00:00",
+                                   "2026-05-01T10:00:00+00:00", in_t=1_000_000, out_t=0)
+        synthetic = [
+            _session_start("fake", "proj", "2026-05-01T09:59:00+00:00"),
+            *[_au_event(sid, "proj", "2026-05-01T10:01:00+00:00", model="<synthetic>",
+                        in_t=1_000_000, msg_id="x") for sid in ("real", "fake")],
+        ]
+        stdout, _ = self._run(real + synthetic, tmp_path=tmp_path)
+        cost_section = stdout[stdout.find("=== Cost"):]
+        assert "Total estimated cost: $3.0000" in cost_section
+        assert "fake" not in cost_section
+
     def test_summary_include_cost_prints_disclaimer(self, tmp_path):
         events = _session_with_usage("s1", "proj", "2026-05-01T09:59:00+00:00",
                                      "2026-05-01T10:00:00+00:00", msg_id="m1")

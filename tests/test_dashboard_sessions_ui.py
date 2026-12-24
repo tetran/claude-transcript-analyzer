@@ -35,6 +35,7 @@ import unittest
 from pathlib import Path
 
 from _dashboard_template_loader import load_assembled_template
+from _model_family_cases import MODEL_FAMILY_CASES
 
 _TEMPLATE_DIR = Path(__file__).parent.parent / "dashboard" / "template"
 _HELPERS_JS = _TEMPLATE_DIR / "scripts" / "10_helpers.js"
@@ -331,6 +332,13 @@ class TestSessionsRendererBehavior(unittest.TestCase):
         out = self._run_node("window.__sessions.inferModelFamily('claude-fable-5[1m]')")
         self.assertEqual(out, "fable")
 
+    def test_infer_model_family_matches_shared_cases(self):
+        models = json.dumps([model for model, _ in MODEL_FAMILY_CASES])
+        out = self._run_node(f"{models}.map(m => window.__sessions.inferModelFamily(m))")
+        self.assertEqual(
+            list(zip([model for model, _ in MODEL_FAMILY_CASES], out)), MODEL_FAMILY_CASES
+        )
+
     # ---------- buildModelChips ----------
     def test_build_model_chips_single(self):
         out = self._run_node(
@@ -346,6 +354,17 @@ class TestSessionsRendererBehavior(unittest.TestCase):
             "window.__sessions.buildModelChips({'claude-fable-5': 3})"
         )
         self.assertIn('class="model-chip m-fable"', out)
+
+    def test_build_model_chips_skips_synthetic(self):
+        out = self._run_node(
+            "window.__sessions.buildModelChips({'<synthetic>': 5, 'claude-opus-5': 3})"
+        )
+        self.assertEqual(out.count('class="model-chip '), 1)
+        self.assertIn('class="model-chip m-opus"', out)
+
+    def test_build_model_chips_only_synthetic_is_dash(self):
+        out = self._run_node("window.__sessions.buildModelChips({'<synthetic>': 5})")
+        self.assertEqual(out, '<span class="dim">—</span>')
 
     def test_build_model_chips_mixed(self):
         out = self._run_node(
@@ -710,6 +729,15 @@ class TestSessionsHelpPopVerbatim:
         if 'session_start' in body:
             assert '集計対象外' in body, \
                 "hp-sessions に session_start 起点 claim が残るが集計対象外 note が無い"
+
+    def test_hp_sessions_body_explains_model_family(self):
+        """モデル chip の family と、`<synthetic>` だけの session の扱い (Issue #149)。"""
+        template = _load_template()
+        idx = template.index('id="hp-sessions"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert 'fable は Mythos を含む' in body
+        assert '&lt;synthetic&gt;' in body
 
     def test_hp_tokens_body_matches_cache_rates(self):
         """hp-tokens の倍率 claim が価格表と一致する (Issue #139)。"""

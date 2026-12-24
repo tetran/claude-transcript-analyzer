@@ -202,10 +202,17 @@ def calculate_message_cost(
 _FAMILY_CANONICAL_ORDER = ("fable", "opus", "sonnet", "haiku")
 
 
-def infer_model_family(model: str | None) -> str:
+# Claude Code が API を呼ばずに作る assistant message (API エラーの表示など) の model 名
+_SYNTHETIC_MODEL = "<synthetic>"
+
+
+def infer_model_family(model: str | None) -> str | None:
     """raw model ID → 'fable' / 'opus' / 'sonnet' / 'haiku' family 文字列.
 
-    substring match (lowercase)。未知 model や空文字 / None は 'sonnet' fallback
+    `<synthetic>` は実モデルではないので None を返す (Issue #149)。
+
+    substring match (lowercase)。Mythos は 'fable' に含める (Issue #149)。
+    未知 model や空文字 / None は 'sonnet' fallback
     (= `DEFAULT_PRICING` (sonnet-4-6) と意味論を一致させ、cost 推計と family
     rollup の double standard を作らない、cost-calculation-design.md §10 整合)。
 
@@ -215,8 +222,11 @@ def infer_model_family(model: str | None) -> str:
     (= prefix match の `_get_pricing` とは別の抽象階層、Issue #106 plan R7 /
     Phase 1 `TestPricingHelperSemanticsContrast` で test レベルの drift guard 済)。
     """
+    if model == _SYNTHETIC_MODEL:
+        return None
     m = (model or "").lower()
-    if "fable" in m:
+    # Mythos は同世代の Fable と同じ単価で提供先も限られるため、独立した family にしない
+    if "fable" in m or "mythos" in m:
         return "fable"
     if "opus" in m:
         return "opus"
@@ -225,6 +235,18 @@ def infer_model_family(model: str | None) -> str:
     if "sonnet" in m:
         return "sonnet"
     return "sonnet"
+
+
+def is_model_usage(ev: dict) -> bool:
+    """実モデルの応答を表す `assistant_usage` event か。
+
+    message 数・token・cost・session の活動を数えるときは、event_type を直接比べず
+    これを使う。`<synthetic>` は usage.jsonl と archive に記録されている。
+    """
+    return (
+        ev.get("event_type") == "assistant_usage"
+        and infer_model_family(ev.get("model")) is not None
+    )
 
 
 def aggregate_model_distribution(events: list[dict]) -> dict:
@@ -255,7 +277,7 @@ def aggregate_model_distribution(events: list[dict]) -> dict:
     cost: dict[str, float] = {f: 0.0 for f in _FAMILY_CANONICAL_ORDER}
 
     for ev in events:
-        if ev.get("event_type") != "assistant_usage":
+        if not is_model_usage(ev):
             continue
         model = ev.get("model", "") or ""
         fam = infer_model_family(model)
@@ -292,7 +314,7 @@ def aggregate_model_distribution(events: list[dict]) -> dict:
 
 
 def calculate_session_cost(events_for_session: list[dict]) -> float:
-    """events list から `assistant_usage` event のみを取り出し session cost を合算。
+    """events list から実モデルの `assistant_usage` event のみを取り出し session cost を合算。
 
     cost-calculation-design.md §5 の「model 別集約 → reduce 合算」を踏襲: 各 event は
     既に model 単位の (token, rate) ペアを持つので、per-event cost を sum するだけで
@@ -300,7 +322,7 @@ def calculate_session_cost(events_for_session: list[dict]) -> float:
     """
     total = 0.0
     for ev in events_for_session:
-        if ev.get("event_type") != "assistant_usage":
+        if not is_model_usage(ev):
             continue
         total += calculate_message_cost(
             ev.get("model", ""),
@@ -346,7 +368,7 @@ def _build_session_row(
     if not starts:
         return None
     ends = [e for e in boundary_evs if e.get("event_type") == "session_end"]
-    usage_evs = [e for e in content_evs if e.get("event_type") == "assistant_usage"]
+    usage_evs = [e for e in content_evs if is_model_usage(e)]
     skill_evs = [
         e for e in content_evs
         if e.get("event_type") in ("skill_tool", "user_slash_command")
@@ -438,6 +460,7 @@ def aggregate_session_breakdown(
       assistant_usage event があれば cost/token は in-period 分だけ集計して
       render する (= period 跨ぎ visible)。assistant_usage を 1 件も持たない
       session (= 起動だけ / builtin command のみ / abort) は除外する。
+      `<synthetic>` だけの session も、実モデルの応答が無いので同じ扱いにする (Issue #149)。
       `session_stats.total_sessions` (観測総数) は別経路
       (`analyzer.session.count_sessions`) なので本除外の影響を受けない。
 
@@ -459,18 +482,18 @@ def aggregate_session_breakdown(
 
     # Group period events by session for content lookup
     # かつ session pool (= period 内に少なくとも 1 event ある session) を確定。
-    # Issue #109: 同 pass で has_assistant_usage flag を構築し、empty session
-    # (= assistant_usage event 0 件 / 起動だけ / builtin command のみ / abort) を
+    # Issue #109: 同 pass で has_model_usage flag を構築し、empty session
+    # (= 実モデルの assistant_usage event 0 件 / 起動だけ / builtin command のみ / abort) を
     # row pool 段階で除外する。`any(...)` 再走を避けて O(N_event) で完結。
     period_by_session: dict[str, list[dict]] = {}
-    has_assistant_usage: dict[str, bool] = {}
+    has_model_usage: dict[str, bool] = {}
     for ev in period_events:
         sid = ev.get("session_id", "")
         if not sid:
             continue
         period_by_session.setdefault(sid, []).append(ev)
-        if ev.get("event_type") == "assistant_usage":
-            has_assistant_usage[sid] = True
+        if is_model_usage(ev):
+            has_model_usage[sid] = True
 
     # subagent_count は in-period 限定で計算 (cost/token と semantics を揃える)
     subagent_counts = session_subagent_counts(period_events)
@@ -482,7 +505,7 @@ def aggregate_session_breakdown(
         row = _build_session_row(
             sid, boundary_evs, content_evs, subagent_counts.get(sid, 0),
         )
-        if row is not None and has_assistant_usage.get(sid, False):
+        if row is not None and has_model_usage.get(sid, False):
             rows.append(row)
 
     rows.sort(key=lambda r: r["started_at"] or "", reverse=True)
