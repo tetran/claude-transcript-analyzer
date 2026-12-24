@@ -65,7 +65,7 @@ Total events: 1346
    110  fail=  6 (5%)  frontend-design
     88  fail=  4 (5%)  codex-review
     72  fail=  4 (6%)  simplify
-    46  fail=  0 (-)   /insights
+    46  fail=  0 (-)   /code-review
    ...
 
 === Subagents ===
