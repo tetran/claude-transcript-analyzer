@@ -730,6 +730,15 @@ class TestSessionsHelpPopVerbatim:
             assert '集計対象外' in body, \
                 "hp-sessions に session_start 起点 claim が残るが集計対象外 note が無い"
 
+    def test_hp_sessions_body_explains_model_family(self):
+        """モデル chip の family と、`<synthetic>` だけの session の扱い (Issue #149)。"""
+        template = _load_template()
+        idx = template.index('id="hp-sessions"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert 'fable は Mythos を含む' in body
+        assert '&lt;synthetic&gt;' in body
+
     def test_hp_tokens_body_matches_cache_rates(self):
         """hp-tokens の倍率 claim が価格表と一致する (Issue #139)。"""
         template = _load_template()

@@ -94,6 +94,8 @@ class TestModelDistPanelDOM(unittest.TestCase):
         self.assertIn("opus", body)
         self.assertIn("sonnet", body)
         self.assertIn("haiku", body)
+        self.assertIn("fable は Mythos を含む", body)
+        self.assertIn("&lt;synthetic&gt;", body)
         # plan §7 の判断: 「opus 5x」削除 — verbatim 数値は help-pop に書かない
         self.assertNotIn("5x", body)
         self.assertNotIn("5 倍", body)
