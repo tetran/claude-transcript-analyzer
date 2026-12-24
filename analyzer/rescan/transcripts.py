@@ -181,10 +181,21 @@ def _extract_events_from_row(row: dict) -> list[dict]:
     return events
 
 
+def _finished_tool_use_ids(row: dict) -> set[str]:
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    blocks = content if isinstance(content, list) else []
+    return {
+        block.get("tool_use_id", "") for block in blocks
+        if isinstance(block, dict) and block.get("type") == "tool_result"
+    }
+
+
 def _scan_transcript_file(path: Path, seen_uuids: set[str] | None = None) -> list[dict]:
     """`seen_uuids` にある行は、fork で写された履歴なので飛ばす。読んだ行はそこに加える。"""
     seen_uuids = set() if seen_uuids is None else seen_uuids
     events = []
+    finished_ids: set[str] = set()
     try:
         with path.open(encoding="utf-8") as f:
             for line in f:
@@ -196,6 +207,7 @@ def _scan_transcript_file(path: Path, seen_uuids: set[str] | None = None) -> lis
                 except json.JSONDecodeError as e:
                     print(f"WARN: JSON parse error in {path}: {e}", file=sys.stderr)
                     continue
+                finished_ids |= _finished_tool_use_ids(row)
                 row_events = _extract_events_from_row(row)
                 uuid = row.get("uuid")
                 if row_events and uuid:
@@ -206,7 +218,8 @@ def _scan_transcript_file(path: Path, seen_uuids: set[str] | None = None) -> lis
     except OSError as e:
         print(f"WARN: cannot read {path}: {e}", file=sys.stderr)
         return []
-    return events
+    # 実行中の tool を記録すると、完了後に届く live hook の記録と 2 件になる
+    return [ev for ev in events if "tool_use_id" not in ev or ev["tool_use_id"] in finished_ids]
 
 
 def _find_transcript_files(transcripts_dir: Path) -> list[Path]:

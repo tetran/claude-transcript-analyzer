@@ -66,6 +66,11 @@ def _agent_row(agent_type: str, tool_use_id: str, uuid: str, second: int = 0, **
     return _tool_row("Agent", {"subagent_type": agent_type}, tool_use_id, uuid, second, **kw)
 
 
+def _result_row(tool_use_id: str, uuid: str, second: int = 0, *, session: str = "s1") -> dict:
+    block = {"type": "tool_result", "tool_use_id": tool_use_id, "content": "ok"}
+    return _row("user", uuid, second, session, message={"role": "user", "content": [block]})
+
+
 def _message_row(message_id: str, uuid: str, second: int = 0, *, session: str = "s1") -> dict:
     return _row("assistant", uuid, second, session, message={
         "role": "assistant", "id": message_id, "model": "claude-sonnet-4-6",
@@ -143,6 +148,7 @@ _SESSION = [
     _agent_row("Explore", "toolu_3", "u5", 5),
     _agent_row("Explore", "toolu_4", "u6", 6),
     _message_row("m1", "u7", 7),
+    *(_result_row(f"toolu_{i}", f"u-result{i}", 8) for i in (1, 2, 3, 4)),
 ]
 _SESSION_COUNTS = Counter(
     user_slash_command=2, skill_tool=2, subagent_start=2, assistant_usage=1, session_start=1,
@@ -292,7 +298,7 @@ class TestEventsWithoutId:
 
     @pytest.mark.parametrize("other", [{"session_id": "s2"}, {"skill": "other"}])
     def test_other_session_or_name_is_not_matched(self, projects, usage_file, other):
-        _write_transcript(projects, [_skill_row("k", "toolu_1", "u1")])
+        _write_transcript(projects, [_skill_row("k", "toolu_1", "u1"), _result_row("toolu_1", "u2")])
         _write_jsonl(usage_file, [
             {"event_type": "skill_tool", "skill": "k", "session_id": "s1",
              "timestamp": "2026-12-01T10:00:03+00:00", **other},
@@ -386,6 +392,27 @@ def _run_before_lock(monkeypatch, action) -> None:
         acquire(fd, **kwargs)
 
     monkeypatch.setattr(lock, "acquire_exclusive", act_then_acquire)
+
+
+class TestRunningTool:
+    """tool_use の行は実行中から transcript にあり、PostToolUse は完了後、tool_result の行より先に届く"""
+
+    def test_running_tool_is_left_to_the_live_hook(self, projects, usage_file):
+        rows = [_agent_row("Explore", "toolu_1", "u1"), _skill_row("k", "toolu_2", "u2")]
+        _write_transcript(projects, rows)
+        _rescan(projects, usage_file)
+        _live_agent("Explore", "toolu_1")
+        _live_skill("k", "toolu_2")
+        _write_transcript(projects, rows + [_result_row("toolu_1", "u3"), _result_row("toolu_2", "u4")])
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == Counter(session_start=1, subagent_start=1, skill_tool=1)
+
+    def test_finished_tool_missed_by_the_live_hook_is_recorded(self, projects, usage_file):
+        _write_transcript(projects, [
+            _agent_row("Explore", "toolu_1", "u1"), _result_row("toolu_1", "u2"),
+        ])
+        _rescan(projects, usage_file)
+        assert _counts(usage_file)["subagent_start"] == 1
 
 
 class TestOverlapWithLiveHook:
