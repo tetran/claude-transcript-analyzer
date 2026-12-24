@@ -48,7 +48,7 @@ macOS / Linux / Windows 共通で同じ手順。
 /claude-transcript-analyzer:usage-summary
 ```
 
-`~/.claude/transcript-analyzer/usage.jsonl`（hot tier・直近 180 日）に記録されたイベントを集計し、Skills・Subagents の使用回数 + 失敗率 + 所要時間平均、Sessions 統計をターミナルに表示する。
+`~/.claude/transcript-analyzer/usage.jsonl`（hot tier・直近 180 日）に記録されたイベントを集計し、Skills の使用回数 + 失敗率、Subagents の使用回数 + 起動失敗率 + 所要時間平均、Sessions 統計をターミナルに表示する。
 
 出力例：
 
@@ -69,9 +69,9 @@ Total events: 1346
    ...
 
 === Subagents ===
-   220  fail=  9 (4%)  avg=  4.6s  Explore
-    95  fail=  8 (8%)  avg= 12.0s  general-purpose
-    78  fail=  2 (3%)  avg=  7.7s  Plan
+   220  launch_fail=  9 (4%)  avg=  4.6s  Explore
+    95  launch_fail=  8 (8%)  avg= 12.0s  general-purpose
+    78  launch_fail=  2 (3%)  avg=  7.7s  Plan
    ...
 ```
 
@@ -127,7 +127,7 @@ cat ~/.claude/transcript-analyzer/server.json
 
 #### Quality — 実行品質と摩擦シグナル
 
-Subagent の所要時間 percentile (p50 / p90 / p99) + 失敗率の週次トレンド +
+Subagent の所要時間 percentile (p50 / p90 / p99) + 起動失敗率の週次トレンド +
 permission prompt の skill / subagent 別ランキング + Compact 発生密度ヒストグラム。
 `settings.json` の allowlist 整理 / タスク粒度の見直しのヒントとして使える。
 
