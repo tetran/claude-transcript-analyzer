@@ -1556,6 +1556,64 @@ class TestSessionStatsPeriodApplied:
         assert data_7d["session_stats"]["total_sessions"] == 0, \
             "cutoff より 1 秒過去の session_start は drop されなければならない"
 
+    def _started_before_period(self, *in_period_events):
+        """period 外で始まった s1 に、period 内の event を足した events を返す."""
+        return [
+            {"event_type": "session_start", "source": "startup", "session_id": "s1",
+             "timestamp": _ts(_FIXED_NOW, days=10)},
+            *[{"session_id": "s1", "timestamp": _ts(_FIXED_NOW, days=1), **ev}
+              for ev in in_period_events],
+        ]
+
+    def test_session_resumed_in_period_counted_once(self, tmp_path):
+        """period 外で始まり period 内で 2 回 resume した session は 1 件 (Issue #148)."""
+        resume = {"event_type": "session_start", "source": "resume"}
+        data_7d = self._mod(tmp_path).build_dashboard_data(
+            self._started_before_period(resume, resume), period="7d", now=_FIXED_NOW)
+        assert data_7d["session_stats"]["total_sessions"] == 1
+        assert data_7d["session_stats"]["resume_count"] == 1
+        assert data_7d["session_stats"]["resume_rate"] == 1.0
+
+    def test_session_only_compacted_in_period_counted_once(self, tmp_path):
+        """period 内に compact だけがある session も 1 件。source=compact の有無で変わらない (Issue #148)."""
+        compact_start = {"event_type": "compact_start", "trigger": "auto"}
+        restarted = {"event_type": "session_start", "source": "compact"}
+        for in_period in ([compact_start], [compact_start, restarted]):
+            data_7d = self._mod(tmp_path).build_dashboard_data(
+                self._started_before_period(*in_period), period="7d", now=_FIXED_NOW)
+            assert data_7d["session_stats"]["total_sessions"] == 1, in_period
+            assert data_7d["session_stats"]["resume_count"] == 0, in_period
+
+    def test_resume_before_period_not_counted_as_resumed(self, tmp_path):
+        """resume が period 外なら、period 内で活動していても resume_count に入らない (Issue #148)."""
+        events = [
+            {"event_type": "session_start", "source": "resume", "session_id": "s1",
+             "timestamp": _ts(_FIXED_NOW, days=9)},
+            *self._started_before_period({"event_type": "skill_tool", "skill": "x"}),
+        ]
+        data_7d = self._mod(tmp_path).build_dashboard_data(events, period="7d", now=_FIXED_NOW)
+        assert data_7d["session_stats"]["total_sessions"] == 1
+        assert data_7d["session_stats"]["resume_count"] == 0
+
+    def test_total_sessions_covers_sessions_tab_rows(self, tmp_path):
+        """Sessions タブに出る session は必ず total_sessions に含まれる (Issue #148)."""
+        usage = {"event_type": "assistant_usage", "model": "claude-sonnet-4-6",
+                 "input_tokens": 1, "output_tokens": 1}
+        data_7d = self._mod(tmp_path).build_dashboard_data(
+            self._started_before_period(usage), period="7d", now=_FIXED_NOW)
+        assert len(data_7d["session_breakdown"]) == 1
+        assert data_7d["session_stats"]["total_sessions"] == 1
+
+    def test_session_without_session_start_not_counted(self, tmp_path):
+        """session_start を一度も観測していない session は Sessions タブと同じく数えない."""
+        events = [{"event_type": "assistant_usage", "session_id": "s_no_start",
+                   "model": "claude-sonnet-4-6", "input_tokens": 1, "output_tokens": 1,
+                   "timestamp": _ts(_FIXED_NOW, days=1)}]
+        for period in ("7d", "all"):
+            data = self._mod(tmp_path).build_dashboard_data(events, period=period, now=_FIXED_NOW)
+            assert data["session_stats"]["total_sessions"] == 0
+            assert data["session_breakdown"] == []
+
     def test_kpi_help_body_period_neutral_wording_post_114(self, tmp_path):
         """Issue #114: kpi-sess / -resume / -compact / -perm の helpBody に period 不変前提
         wording (`lifetime` / `期間不変` / `全期間`) が混入しないことを assert (= future drift catcher)."""

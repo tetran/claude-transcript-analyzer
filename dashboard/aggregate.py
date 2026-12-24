@@ -907,17 +907,24 @@ def aggregate_compact_density(events: list[dict], top_n: int = TOP_N) -> dict:
     return {"histogram": histogram, "worst_sessions": worst_sessions}
 
 
-def aggregate_session_stats(events: list[dict]) -> dict:
+def aggregate_session_stats(
+    events: list[dict],
+    *,
+    period_events: Optional[list[dict]] = None,
+) -> dict:
+    """session 数と摩擦イベントの件数を返す。引数の使い分けは `count_sessions` と同じ。"""
+    if period_events is None:
+        period_events = events
     compact_count = 0
     permission_prompt_count = 0
-    for ev in events:
+    for ev in period_events:
         et = ev.get("event_type")
         if et == "compact_start":
             compact_count += 1
         elif et == "notification" and ev.get("notification_type") in _PERMISSION_NOTIFICATION_TYPES:
             permission_prompt_count += 1
     return {
-        **count_sessions(events),
+        **count_sessions(events, period_events),
         "compact_count": compact_count,
         "permission_prompt_count": permission_prompt_count,
     }
