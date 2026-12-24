@@ -306,6 +306,39 @@ class TestOpus5AndSonnet5Pricing(unittest.TestCase):
         )
 
 
+class TestCurrentModelPricing(unittest.TestCase):
+    """Issue #139: 5.1 / 5.2 / 5.5 / 5.6 世代と Mythos の価格 pin (2026-12-24 公式確認)。"""
+
+    # (input, output, cache_read, 5m cache write)
+    EXPECTED = {
+        "claude-fable-5-2":  (8.00,  40.00, 0.20, 10.00),
+        "claude-mythos-5-2": (8.00,  40.00, 0.20, 10.00),
+        "claude-fable-5-1":  (10.00, 50.00, 0.25, 12.50),
+        "claude-mythos-5-1": (10.00, 50.00, 0.25, 12.50),
+        "claude-mythos-5":   (10.00, 50.00, 1.00, 12.50),
+        "claude-opus-5-6":   (4.00,  20.00, 0.20, 5.00),
+        "claude-opus-5-5":   (4.00,  20.00, 0.20, 5.00),
+        "claude-sonnet-5-6": (2.00,  10.00, 0.10, 2.50),
+        "claude-sonnet-5-5": (2.00,  10.00, 0.10, 2.50),
+        "claude-haiku-5-5":  (0.10,  0.50,  0.01, 0.125),
+    }
+
+    def test_each_dimension_priced_at_official_rate(self):
+        for model, rates in self.EXPECTED.items():
+            for i, rate in enumerate(rates):
+                tokens = [0, 0, 0, 0]
+                tokens[i] = 1_000_000
+                with self.subTest(model=model, dimension=i):
+                    self.assertEqual(calculate_message_cost(model, *tokens), rate)
+
+    def test_suffixed_ids_resolve_to_same_pricing(self):
+        # `claude-opus-5` 等の短い prefix に吸われず longest match が勝つこと
+        for model in self.EXPECTED:
+            for suffix in ("[1m]", "-20261201"):
+                with self.subTest(model=model, suffix=suffix):
+                    self.assertIs(_get_pricing(model + suffix), MODEL_PRICING[model])
+
+
 class TestUnknownModelFallback(unittest.TestCase):
     """plan §1 / cost-calculation-design.md §2: 未知 model は Sonnet 4.6 にフォールバック。"""
 

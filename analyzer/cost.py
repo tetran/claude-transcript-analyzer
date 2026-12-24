@@ -15,10 +15,20 @@ USD per 1M token で揃える AgenticSec / cost-calculation-design.md §2 の慣
 Fable 5 / Opus 4.8 の 2 行は 2026-06-11 に同 URL から追加 pin (Issue #128)。
 Opus 5 / Sonnet 5 の 2 行は 2026-08-15 に同 URL から追加 pin。同日時点で
 既存 15 行の単価に改定は無く、追加のみ。
+Fable / Mythos 5.1・5.2、Mythos 5、Opus / Sonnet 5.5・5.6、Haiku 5.5 の 10 行は
+2026-12-24 に同 URL から追加 pin (Issue #139)。cache_read の倍率は model により
+0.1x / 0.05x / 0.025x と異なるため、input からの導出はせず単価を直接持つ。
 
 | Model              | 公式 model ID prefix     | input | output | cache_read | 5m cache_creation |
 |--------------------|--------------------------|-------|--------|------------|-------------------|
+| Claude Fable 5.2   | `claude-fable-5-2`       | $8    | $40    | $0.20      | $10               |
+| Claude Mythos 5.2  | `claude-mythos-5-2`      | $8    | $40    | $0.20      | $10               |
+| Claude Fable 5.1   | `claude-fable-5-1`       | $10   | $50    | $0.25      | $12.50            |
+| Claude Mythos 5.1  | `claude-mythos-5-1`      | $10   | $50    | $0.25      | $12.50            |
 | Claude Fable 5     | `claude-fable-5`         | $10   | $50    | $1         | $12.50            |
+| Claude Mythos 5    | `claude-mythos-5`        | $10   | $50    | $1         | $12.50            |
+| Claude Opus 5.6    | `claude-opus-5-6`        | $4    | $20    | $0.20      | $5                |
+| Claude Opus 5.5    | `claude-opus-5-5`        | $4    | $20    | $0.20      | $5                |
 | Claude Opus 5      | `claude-opus-5`          | $5    | $25    | $0.50      | $6.25             |
 | Claude Opus 4.8    | `claude-opus-4-8`        | $5    | $25    | $0.50      | $6.25             |
 | Claude Opus 4.7    | `claude-opus-4-7`        | $5    | $25    | $0.50      | $6.25             |
@@ -26,10 +36,13 @@ Opus 5 / Sonnet 5 の 2 行は 2026-08-15 に同 URL から追加 pin。同日�
 | Claude Opus 4.5    | `claude-opus-4-5`        | $5    | $25    | $0.50      | $6.25             |
 | Claude Opus 4.1    | `claude-opus-4-1`        | $15   | $75    | $1.50      | $18.75            |
 | Claude Opus 4      | `claude-opus-4`          | $15   | $75    | $1.50      | $18.75            |
+| Claude Sonnet 5.6  | `claude-sonnet-5-6`      | $2    | $10    | $0.10      | $2.50             |
+| Claude Sonnet 5.5  | `claude-sonnet-5-5`      | $2    | $10    | $0.10      | $2.50             |
 | Claude Sonnet 5    | `claude-sonnet-5`        | $2    | $10    | $0.20      | $2.50             |
 | Claude Sonnet 4.6  | `claude-sonnet-4-6`      | $3    | $15    | $0.30      | $3.75             |
 | Claude Sonnet 4.5  | `claude-sonnet-4-5`      | $3    | $15    | $0.30      | $3.75             |
 | Claude Sonnet 4    | `claude-sonnet-4`        | $3    | $15    | $0.30      | $3.75             |
+| Claude Haiku 5.5   | `claude-haiku-5-5`       | $0.10 | $0.50  | $0.01      | $0.125            |
 | Claude Haiku 4.5   | `claude-haiku-4-5`       | $1    | $5     | $0.10      | $1.25             |
 | Claude Sonnet 3.7  | `claude-3-7-sonnet`      | $3    | $15    | $0.30      | $3.75             |
 | Claude Sonnet 3.5  | `claude-3-5-sonnet`      | $3    | $15    | $0.30      | $3.75             |
@@ -53,6 +66,9 @@ Opus 5 / Sonnet 5 の 2 行は 2026-08-15 に同 URL から追加 pin。同日�
   使用時 +10% だが、global routing が default のため大半は影響なし。本 module は
   applied として扱わない (= silent under-estimate になる data-residency ユーザーは
   少数前提)。`assistant_usage.inference_geo` には raw 値が記録される。
+- **Haiku 5.5 の 100K 超料金は未適用**: Haiku 5.5 は prompt が 100,000 token を超える
+  request で全単価が 5 倍になるが、本 module は常に 100K 以下の単価を使う。
+  該当 message は過小計上になる。
 - **Sonnet 4.6 fallback**: 未知 model は Sonnet 4.6 rate で計算 (cost-calculation-design.md
   §2 の中央値プロキシ規律)。新 model 登場で UI が壊れない / panel が空にならない安全側設計。
 - **値の "参考性"**: cost は実測 token × 価格表掛け算による参考値。価格改定で
@@ -84,7 +100,14 @@ class ModelPricing(NamedTuple):
 # `claude-3-5-haiku-20241022` (3.x) も正しい model に解決する。
 MODEL_PRICING: dict[str, ModelPricing] = {
     # Claude 5.x / 4.x: naming convention は `claude-{model}-{version}-{date?}`
+    "claude-fable-5-2":  ModelPricing(input=8.00,  output=40.00, cache_read=0.20, cache_creation=10.00),
+    "claude-mythos-5-2": ModelPricing(input=8.00,  output=40.00, cache_read=0.20, cache_creation=10.00),
+    "claude-fable-5-1":  ModelPricing(input=10.00, output=50.00, cache_read=0.25, cache_creation=12.50),
+    "claude-mythos-5-1": ModelPricing(input=10.00, output=50.00, cache_read=0.25, cache_creation=12.50),
     "claude-fable-5":    ModelPricing(input=10.00, output=50.00, cache_read=1.00, cache_creation=12.50),
+    "claude-mythos-5":   ModelPricing(input=10.00, output=50.00, cache_read=1.00, cache_creation=12.50),
+    "claude-opus-5-6":   ModelPricing(input=4.00,  output=20.00, cache_read=0.20, cache_creation=5.00),
+    "claude-opus-5-5":   ModelPricing(input=4.00,  output=20.00, cache_read=0.20, cache_creation=5.00),
     "claude-opus-5":     ModelPricing(input=5.00,  output=25.00, cache_read=0.50, cache_creation=6.25),
     "claude-opus-4-8":   ModelPricing(input=5.00,  output=25.00, cache_read=0.50, cache_creation=6.25),
     "claude-opus-4-7":   ModelPricing(input=5.00,  output=25.00, cache_read=0.50, cache_creation=6.25),
@@ -92,6 +115,8 @@ MODEL_PRICING: dict[str, ModelPricing] = {
     "claude-opus-4-5":   ModelPricing(input=5.00,  output=25.00, cache_read=0.50, cache_creation=6.25),
     "claude-opus-4-1":   ModelPricing(input=15.00, output=75.00, cache_read=1.50, cache_creation=18.75),
     "claude-opus-4":     ModelPricing(input=15.00, output=75.00, cache_read=1.50, cache_creation=18.75),
+    "claude-sonnet-5-6": ModelPricing(input=2.00,  output=10.00, cache_read=0.10, cache_creation=2.50),
+    "claude-sonnet-5-5": ModelPricing(input=2.00,  output=10.00, cache_read=0.10, cache_creation=2.50),
     # Sonnet 5 は launch 時 $2/$10 を「2026-08-31 までの導入価格」として告知していたが、
     # 2026-08-10 に標準価格化され 9/1 の $3/$15 への値上げは撤回された。よって
     # 期間で切り替わる rate table は持たない (単一 rate で足りる)。
@@ -99,6 +124,8 @@ MODEL_PRICING: dict[str, ModelPricing] = {
     "claude-sonnet-4-6": ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75),
     "claude-sonnet-4-5": ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75),
     "claude-sonnet-4":   ModelPricing(input=3.00,  output=15.00, cache_read=0.30, cache_creation=3.75),
+    # Haiku 5.5 はプロンプト長で料金が変わる唯一の model。100K token 以下の単価のみを持つ (Issue #139)。
+    "claude-haiku-5-5":  ModelPricing(input=0.10,  output=0.50,  cache_read=0.01, cache_creation=0.125),
     "claude-haiku-4-5":  ModelPricing(input=1.00,  output=5.00,  cache_read=0.10, cache_creation=1.25),
     # Claude 3.x: naming convention は `claude-{version}-{model}-{date}` で 4.x と逆順 (codex review Round 2 / P2)。
     # 古い transcript / archive backfill (Issue #104) で当たる可能性があるため明示 pin。
