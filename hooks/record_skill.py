@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyzer.hot_append import append_event  # noqa: E402
+from analyzer.hot_append import append_event, append_event_unless  # noqa: E402
 
 _DEFAULT_PATH = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
@@ -124,31 +124,35 @@ def _read_recent_events_tail() -> list[dict]:
     return events
 
 
-def _is_recent_duplicate_slash_command(session_id: str, command: str) -> bool:
-    """submit ハンドラから呼ばれる dedup 判定。
-    UserPromptExpansion 由来 (source != "submit") のレコードに対してのみ重複と判定する。
-    submit 連打は別個の操作として両方記録するため、source=="submit" のレコードはマッチしない。
-    過去フォーマット (source 欄なし) は expansion 由来とみなして従来挙動を維持。"""
-    now = datetime.now(timezone.utc)
-    for ev in reversed(_read_recent_events_tail()):
-        if ev.get("event_type") != "user_slash_command":
-            continue
-        if ev.get("session_id") != session_id:
-            continue
-        if ev.get("skill") != command:
-            continue
-        if ev.get("source") == "submit":
-            continue
-        ts_str = ev.get("timestamp")
-        if not ts_str:
-            continue
-        try:
-            ev_ts = datetime.fromisoformat(ts_str)
-        except ValueError:
-            continue
-        if abs((now - ev_ts).total_seconds()) <= DEDUP_WINDOW_SECONDS:
-            return True
-    return False
+def _seconds_between(event: dict, other: dict) -> float:
+    try:
+        delta = datetime.fromisoformat(event["timestamp"]) - datetime.fromisoformat(other["timestamp"])
+    except (KeyError, TypeError, ValueError):
+        return float("inf")
+    return abs(delta.total_seconds())
+
+
+def _is_same_invocation(event: dict, recorded: dict) -> bool:
+    """1 回の起動を submit / expansion の両 hook が観測したものか。
+    同じ hook 同士は連打 (別々の起動) なので一致させない。
+    過去フォーマット (source 欄なし) は expansion 由来とみなす。"""
+    if recorded.get("event_type") != "user_slash_command":
+        return False
+    if recorded.get("session_id") != event["session_id"]:
+        return False
+    if (recorded.get("source") == "submit") == (event["source"] == "submit"):
+        return False
+    if recorded.get("skill") != event["skill"]:
+        return False
+    return _seconds_between(event, recorded) <= DEDUP_WINDOW_SECONDS
+
+
+def _record_slash_command(event: dict) -> None:
+    append_event_unless(
+        DATA_FILE,
+        event,
+        lambda: any(_is_same_invocation(event, ev) for ev in _read_recent_events_tail()),
+    )
 
 
 def _handle_user_prompt_expansion(data: dict) -> None:
@@ -169,7 +173,7 @@ def _handle_user_prompt_expansion(data: dict) -> None:
         "session_id": data.get("session_id", ""),
         "timestamp": _now_iso(),
     }
-    append_event(DATA_FILE, event)
+    _record_slash_command(event)
 
 
 def _handle_user_prompt_submit(data: dict) -> None:
@@ -185,19 +189,16 @@ def _handle_user_prompt_submit(data: dict) -> None:
         command = token
     if command in BUILTIN_COMMANDS:
         return
-    session_id = data.get("session_id", "")
-    if _is_recent_duplicate_slash_command(session_id, command):
-        return
     event = {
         "event_type": "user_slash_command",
         "skill": command,
         "args": "",
         "source": "submit",
         "project": _project_from_cwd(data.get("cwd", "")),
-        "session_id": session_id,
+        "session_id": data.get("session_id", ""),
         "timestamp": _now_iso(),
     }
-    append_event(DATA_FILE, event)
+    _record_slash_command(event)
 
 
 def main() -> None:

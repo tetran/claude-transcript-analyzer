@@ -3,7 +3,12 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from analyzer.platform.lock import exclusive_lock  # noqa: E402
 
 SCRIPT = Path(__file__).parent.parent / "hooks" / "record_skill.py"
 
@@ -664,6 +669,65 @@ class TestUserPromptExpansionDedup:
         events = read_events(usage_file)
         assert len(events) == 1
         assert events[0]["skill"] == "/codex-review"
+
+    def test_submit_then_expansion_records_only_once(self, tmp_path):
+        """Issue #140: submit が先に発火する順序でも 1 件のみ"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script(self._submit("/insights"), usage_file)
+        run_script(self._expansion("insights"), usage_file)
+        assert [e["skill"] for e in read_events(usage_file)] == ["/insights"]
+
+    def test_repeated_submit_expansion_pairs_count_each_invocation(self, tmp_path):
+        """同じコマンドを続けて 2 回起動 → 2 件"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        for _ in range(2):
+            run_script(self._submit("/insights"), usage_file)
+            run_script(self._expansion("insights"), usage_file)
+        assert len(read_events(usage_file)) == 2
+
+    def test_two_consecutive_expansions_without_submit_both_recorded(self, tmp_path):
+        """expansion だけの経路では連打も両方記録される"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("insights"), usage_file)
+        assert len(read_events(usage_file)) == 2
+
+    def test_expansion_outside_window_of_old_submit_is_recorded(self, tmp_path):
+        """時間窓を越えた古い submit とは dedup されない"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        old_event = {
+            "event_type": "user_slash_command",
+            "skill": "/insights",
+            "args": "",
+            "source": "submit",
+            "project": "chirper",
+            "session_id": "s1",
+            "timestamp": "2020-01-01T00:00:00+00:00",
+        }
+        Path(usage_file).write_text(json.dumps(old_event) + "\n", encoding="utf-8")
+        run_script(self._expansion("insights"), usage_file)
+        assert len(read_events(usage_file)) == 2
+
+    def test_simultaneous_hooks_record_only_once(self, tmp_path):
+        """両 hook を lock 待ちで揃えてから一斉に走らせても 1 件のみ"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        env = {**os.environ, "USAGE_JSONL": usage_file}
+        env.pop("USAGE_JSONL_LOCK", None)
+        with exclusive_lock(Path(usage_file + ".lock")):
+            hooks = [
+                subprocess.Popen(
+                    [sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, text=True, env=env
+                )
+                for _ in range(2)
+            ]
+            for hook, payload in zip(
+                hooks, (self._submit("/insights"), self._expansion("insights"))
+            ):
+                hook.stdin.write(json.dumps(payload))
+                hook.stdin.close()
+            time.sleep(1)
+        assert [hook.wait(timeout=30) for hook in hooks] == [0, 0]
+        assert len(read_events(usage_file)) == 1
 
 
 class TestEdgeCases:
