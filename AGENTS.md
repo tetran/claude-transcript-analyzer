@@ -19,7 +19,7 @@ Claude Code の Skills と Subagents の使用状況を Hooks で自動収集・
 - テスト隔離:
   - `USAGE_JSONL` で `DATA_FILE` をオーバーライド
   - `HEALTH_ALERTS_JSONL` で `verify_session.py` の `ALERTS_FILE` をオーバーライド
-- 組み込みコマンドとその別名は記録しない。同梱の Skill / Workflow は記録する。一覧は `analyzer/builtin_commands.py` の `BUILTIN_COMMANDS` だけに置く
+- slash command で起動した組み込みコマンドとその別名は記録しない。同梱の Skill / Workflow は記録する。一覧は `analyzer/builtin_commands.py` の `BUILTIN_COMMANDS` だけに置く
 
 ## よく使うコマンド
 
