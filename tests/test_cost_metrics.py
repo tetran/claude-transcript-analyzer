@@ -493,6 +493,11 @@ class TestCalculateSessionCost(unittest.TestCase):
     def test_empty_events_returns_zero(self):
         self.assertEqual(calculate_session_cost([]), 0.0)
 
+    def test_synthetic_message_not_summed(self):
+        real = _au("s1", "p", "2026-05-01T10:00:00+00:00", "claude-sonnet-4-6", 1_000_000, 0)
+        synthetic = _au("s1", "p", "2026-05-01T10:01:00+00:00", "<synthetic>", 1_000_000, 0)
+        self.assertEqual(calculate_session_cost([real, synthetic]), 3.0)
+
 
 class TestModelMixSessionCostInvariant(unittest.TestCase):
     """混在 sum の罠 (cost-calculation-design.md §5) を踏まないことの drift guard。"""

@@ -22,4 +22,8 @@ MODEL_FAMILY_CASES = [
     ("claude-future-99", "sonnet"),
     ("", "sonnet"),
     (None, "sonnet"),
+    # 実モデルではないので、どの family にも入れない
+    ("<synthetic>", None),
+    # 除くのは完全一致のみ。似た名前の未知モデルは sonnet に寄せる
+    ("claude-synthetic-1", "sonnet"),
 ]

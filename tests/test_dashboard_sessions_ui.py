@@ -355,6 +355,17 @@ class TestSessionsRendererBehavior(unittest.TestCase):
         )
         self.assertIn('class="model-chip m-fable"', out)
 
+    def test_build_model_chips_skips_synthetic(self):
+        out = self._run_node(
+            "window.__sessions.buildModelChips({'<synthetic>': 5, 'claude-opus-5': 3})"
+        )
+        self.assertEqual(out.count('class="model-chip '), 1)
+        self.assertIn('class="model-chip m-opus"', out)
+
+    def test_build_model_chips_only_synthetic_is_dash(self):
+        out = self._run_node("window.__sessions.buildModelChips({'<synthetic>': 5})")
+        self.assertEqual(out, '<span class="dim">—</span>')
+
     def test_build_model_chips_mixed(self):
         out = self._run_node(
             "window.__sessions.buildModelChips({'claude-opus-4-7': 8, 'claude-sonnet-4-6': 2})"

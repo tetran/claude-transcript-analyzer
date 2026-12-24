@@ -545,6 +545,14 @@ class TestEventsHooksCouldNotRecord:
         )
         assert alerts == []
 
+    def test_synthetic_message_is_not_reported(self, tmp_path):
+        """`<synthetic>` の行は、記録の有無にかかわらず記録漏れにならない (Issue #149)"""
+        row = self._row("assistant", [{"type": "text", "text": "API Error"}])
+        row["message"]["model"] = "<synthetic>"
+        recorded = self._usage("assistant_usage", "2026-03-01T10:00:00+00:00", model="<synthetic>")
+        for usage in ([], [recorded]):
+            assert self._alerts(tmp_path, [row], [self._usage("session_start"), *usage]) == []
+
     def test_transcript_row_without_timestamp_is_still_checked(self, tmp_path):
         alerts = self._alerts(
             tmp_path,

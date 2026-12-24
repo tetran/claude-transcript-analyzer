@@ -187,6 +187,19 @@ class TestAggregateModelDistribution(unittest.TestCase):
         for row in result["families"]:
             self.assertEqual(row["cost_pct"], 0.0)  # 0/0 を 0.0 に塞ぐ
 
+    def test_synthetic_excluded_from_messages_and_cost(self):
+        # token を持たせ、件数だけでなく cost からも除かれることを確かめる
+        real = [self._au("claude-opus-4-7", 0, 1_000_000), self._au("claude-future-99", 1_000_000)]
+        synthetic = [self._au("<synthetic>", 1_000_000, 1_000_000)]
+        self.assertEqual(
+            aggregate_model_distribution(real + synthetic), aggregate_model_distribution(real)
+        )
+
+    def test_only_synthetic_is_same_as_no_events(self):
+        self.assertEqual(
+            aggregate_model_distribution([self._au("<synthetic>")]), aggregate_model_distribution([])
+        )
+
 
 class TestPricingHelperSemanticsContrast(unittest.TestCase):
     """`_get_pricing` (prefix) と `infer_model_family` (substring) の semantics 違い対比 (R7)。
