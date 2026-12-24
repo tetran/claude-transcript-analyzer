@@ -22,6 +22,7 @@ from analyzer.cost import (  # noqa: E402
     TOP_N_SESSIONS,
     ModelPricing,
     _get_pricing,
+    aggregate_model_distribution,
     aggregate_session_breakdown,
     calculate_message_cost,
     calculate_session_cost,
@@ -217,7 +218,8 @@ class TestFableAndContextWindowSuffix(unittest.TestCase):
         # 同額のため、cost 比較では解決経路を区別できない。DEFAULT_PRICING を
         # sentinel に差し替えた上で assertIs により「claude-sonnet-4-6 の entry
         # オブジェクトそのもの」へ解決されることを直接 assert する
-        sentinel = ModelPricing(input=999.0, output=999.0, cache_read=999.0, cache_creation=999.0)
+        sentinel = ModelPricing(input=999.0, output=999.0, cache_read=999.0, cache_creation=999.0,
+                                cache_creation_1h=999.0)
         with mock.patch.object(analyzer.cost, "DEFAULT_PRICING", sentinel):
             self.assertIs(
                 _get_pricing("claude-sonnet-4-6[1m]"),
@@ -337,6 +339,80 @@ class TestCurrentModelPricing(unittest.TestCase):
             for suffix in ("[1m]", "-20261201"):
                 with self.subTest(model=model, suffix=suffix):
                     self.assertIs(_get_pricing(model + suffix), MODEL_PRICING[model])
+
+
+class TestCacheCreation1hPricing(unittest.TestCase):
+    """Issue #139: cache write の 1h 分は 1h 単価 (base input の 2x) で計算する。"""
+
+    # 公式表の「1h cache writes」列 (2026-12-24 確認)
+    EXPECTED_1H = {
+        "claude-fable-5-2": 16.0, "claude-mythos-5-2": 16.0,
+        "claude-fable-5-1": 20.0, "claude-mythos-5-1": 20.0,
+        "claude-fable-5": 20.0, "claude-mythos-5": 20.0,
+        "claude-opus-5-6": 8.0, "claude-opus-5-5": 8.0,
+        "claude-opus-5": 10.0, "claude-opus-4-8": 10.0, "claude-opus-4-7": 10.0,
+        "claude-opus-4-6": 10.0, "claude-opus-4-5": 10.0,
+        "claude-opus-4-1": 30.0, "claude-opus-4": 30.0,
+        "claude-sonnet-5-6": 4.0, "claude-sonnet-5-5": 4.0, "claude-sonnet-5": 4.0,
+        "claude-sonnet-4-6": 6.0, "claude-sonnet-4-5": 6.0, "claude-sonnet-4": 6.0,
+        "claude-haiku-5-5": 0.20, "claude-haiku-4-5": 2.0,
+    }
+
+    def test_1h_rate_matches_official_table(self):
+        for model, rate in self.EXPECTED_1H.items():
+            with self.subTest(model=model):
+                self.assertEqual(
+                    calculate_message_cost(model, 0, 0, 0, 1_000_000, 1_000_000), rate)
+
+    def test_every_registered_model_has_double_input_1h_rate(self):
+        # 公式表から消えた 3.x も含め、転記ミスを倍率規則で検出する
+        for model, pricing in MODEL_PRICING.items():
+            with self.subTest(model=model):
+                self.assertAlmostEqual(pricing.cache_creation_1h, pricing.input * 2)
+
+    def test_mixed_ttl_splits_total(self):
+        # opus-5-6: 5m 300k × $5 + 1h 700k × $8 = 1.5 + 5.6
+        self.assertEqual(
+            calculate_message_cost("claude-opus-5-6", 0, 0, 0, 1_000_000, 700_000), 7.1)
+
+    def test_omitted_breakdown_priced_as_5m(self):
+        self.assertEqual(
+            calculate_message_cost("claude-opus-5-6", 0, 0, 0, 1_000_000), 5.0)
+
+
+class TestCacheCreation1hAcrossAggregators(unittest.TestCase):
+    """全ての cost 集計経路が 1h 内訳を反映し、互いに一致すること (Issue #139)。"""
+
+    @staticmethod
+    def _costs(usage_event):
+        events = [
+            {"event_type": "session_start", "session_id": "s1", "project": "p",
+             "timestamp": "2026-12-01T10:00:00+00:00"},
+            usage_event,
+        ]
+        return {
+            "session_cost": calculate_session_cost(events),
+            "session_breakdown": aggregate_session_breakdown(events)[0]["estimated_cost_usd"],
+            "model_distribution": aggregate_model_distribution(events)["cost_total"],
+        }
+
+    def _assert_all(self, usage_event, expected):
+        for path, cost in self._costs(usage_event).items():
+            with self.subTest(path=path):
+                self.assertEqual(cost, expected)
+
+    def _event(self, **extra):
+        return _au("s1", "p", "2026-12-01T10:05:00+00:00", "claude-opus-5-6",
+                   0, 0, cc=1_000_000) | extra
+
+    def test_1h_breakdown_applied(self):
+        self._assert_all(self._event(cache_creation_1h_tokens=700_000), 7.1)
+
+    def test_legacy_event_without_key_priced_as_5m(self):
+        self._assert_all(self._event(), 5.0)
+
+    def test_null_breakdown_priced_as_5m(self):
+        self._assert_all(self._event(cache_creation_1h_tokens=None), 5.0)
 
 
 class TestUnknownModelFallback(unittest.TestCase):
