@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from analyzer.session import count_sessions
 from analyzer.slash_command import resolve_slash_commands
 from analyzer.subagent import aggregate_subagent_metrics
 from analyzer.archive.loader import archive_read_lock, iter_archive_events_unlocked
@@ -102,25 +103,16 @@ def aggregate_subagent_stats(events: list[dict]) -> dict[str, dict]:
 
 
 def aggregate_session_stats(events: list[dict]) -> dict:
-    total_sessions = 0
-    resume_count = 0
     compact_count = 0
     permission_prompt_count = 0
     for ev in events:
         et = ev.get("event_type")
-        if et == "session_start":
-            total_sessions += 1
-            if ev.get("source") == "resume":
-                resume_count += 1
-        elif et == "compact_start":
+        if et == "compact_start":
             compact_count += 1
         elif et == "notification" and ev.get("notification_type") in _PERMISSION_NOTIFICATION_TYPES:
             permission_prompt_count += 1
-    resume_rate = (resume_count / total_sessions) if total_sessions else 0.0
     return {
-        "total_sessions": total_sessions,
-        "resume_count": resume_count,
-        "resume_rate": resume_rate,
+        **count_sessions(events),
         "compact_count": compact_count,
         "permission_prompt_count": permission_prompt_count,
     }
