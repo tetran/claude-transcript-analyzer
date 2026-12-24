@@ -110,6 +110,13 @@ class TestHooksJson:
         commands = self._collect_commands(data)
         assert any("verify_session.py" in cmd for cmd in commands)
 
+    def test_assistant_usage_is_collected_on_stop_and_session_end(self):
+        """Issue #141: 最後の Stop より後に終わった subagent の usage は SessionEnd で拾う。"""
+        hooks = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))["hooks"]
+        for event_name in ("Stop", "SessionEnd"):
+            commands = self._collect_commands({"hooks": {event_name: hooks[event_name]}})
+            assert any("record_assistant_usage.py" in cmd for cmd in commands), event_name
+
     def test_launch_archive_referenced_on_session_start(self):
         """Issue #30 Phase C: launch_archive.py が SessionStart に登録されとる。"""
         data = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))

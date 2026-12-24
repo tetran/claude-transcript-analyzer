@@ -10,6 +10,10 @@ live Stop hook (`hooks/record_assistant_usage.py`) と rescan
   `source="subagent"`。Issue #93 で確定した `subagent_type == ""` filter rule を
   適用し、type 入り invocation のみ対象とする。
 
+live hook は Stop と SessionEnd の両方で動く (Issue #141)。Stop の時点では、実行中の
+background subagent や書き込みが遅れた transcript の末尾がまだ読めない。次の Stop が
+続きを拾うが、最後の Stop より後の分は SessionEnd でしか拾えない。
+
 dedup:
 - `(session_id, message_id)` first-wins。既存 `usage.jsonl` を line scan して
   set 化、新規分のみ append。同 message_id を main / subagent 経路で二重観測
@@ -93,7 +97,9 @@ def _extract_assistant_usage(
     - timestamp parse 失敗 / naive → skip
     """
     try:
-        text = transcript_path.read_text(encoding="utf-8")
+        # 書き込み途中の transcript は末尾が文字の途中で切れることがある。strict だと
+        # 読み終えられず、書き終わった行まで失う
+        text = transcript_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
     for line in text.splitlines():
@@ -167,10 +173,17 @@ def scan_dedup_keys(data_file: Path) -> set:
     return existing_keys
 
 
+# web-fetch の SubagentStart / SubagentStop は plugin の hook に届かないので、
+# PostToolUse(Agent) 由来の subagent_start も見る (Issue #141)
+_AGENT_ID_EVENT_TYPES = frozenset(
+    {"subagent_start", "subagent_lifecycle_start", "subagent_stop"}
+)
+
+
 def _scan_valid_agent_ids(data_file: Path, session_id: str) -> set:
     """当該 session の valid_agent_ids を返す (live hook 専用)。
 
-    Issue #93 filter rule: subagent_type != "" の subagent_stop に紐づく agent_id のみ。
+    Issue #93 filter rule: subagent_type != "" の event に紐づく agent_id のみ。
     """
     valid_agent_ids: set = set()
     if not data_file.exists():
@@ -187,7 +200,7 @@ def _scan_valid_agent_ids(data_file: Path, session_id: str) -> set:
             ev = json.loads(line)
         except (json.JSONDecodeError, ValueError):
             continue
-        if ev.get("event_type") == "subagent_stop":
+        if ev.get("event_type") in _AGENT_ID_EVENT_TYPES:
             if ev.get("session_id", "") != session_id:
                 continue
             agent_id = ev.get("subagent_id", "") or ""
@@ -225,7 +238,7 @@ agent_id_from_filename = _agent_id_from_filename
 
 
 def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
-    """Stop hook の処理本体。transcript を読んで新規 assistant_usage を append。"""
+    """Stop / SessionEnd hook の処理本体。transcript を読んで新規 assistant_usage を append。"""
     if data_file is None:
         data_file = DATA_FILE
 

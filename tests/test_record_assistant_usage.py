@@ -238,6 +238,81 @@ class TestSubagentTypeFilterRule(_BaseFixture):
         self.assertEqual(self.assistant_usage_events(), [])
 
 
+class TestAgentIdsKnownWithoutStop(_BaseFixture):
+    """Issue #141: SubagentStop が届かない / まだ届いていない subagent の usage を取りこぼさない。"""
+
+    AGENT = "ad0bcda7e68431379"
+
+    def setUp(self):
+        super().setUp()
+        _write_jsonl(self.transcript, [_user_record("2026-05-01T10:00:00.000Z")])
+        self.agent_transcript = (
+            self.transcript.with_suffix("") / "subagents" / f"agent-{self.AGENT}.jsonl"
+        )
+        _write_jsonl(self.agent_transcript,
+                     [_assistant_record("msg_1", "2026-05-01T10:01:00.000Z")])
+
+    def _record_event(self, event_type, agent_type, session_id="s1"):
+        _write_jsonl(self.usage_file, [{
+            "event_type": event_type, "session_id": session_id, "subagent_id": self.AGENT,
+            "subagent_type": agent_type, "timestamp": "2026-05-01T10:01:30+00:00",
+        }])
+
+    def _message_ids(self):
+        return [e["message_id"] for e in self.assistant_usage_events()]
+
+    def test_web_fetch_known_only_from_post_tool_use(self):
+        self._record_event("subagent_start", "web-fetch")
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["msg_1"])
+
+    def test_running_subagent_known_only_from_subagent_start(self):
+        self._record_event("subagent_lifecycle_start", "Explore")
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["msg_1"])
+
+    def test_untyped_agent_is_still_excluded(self):
+        for event_type in ("subagent_start", "subagent_lifecycle_start", "subagent_stop"):
+            with self.subTest(event_type=event_type):
+                self._record_event(event_type, "")
+                self.run_hook(self.make_payload())
+                self.assertEqual(self._message_ids(), [])
+
+    def test_agent_of_another_session_is_excluded(self):
+        self._record_event("subagent_start", "Explore", session_id="other")
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), [])
+
+    def test_messages_written_after_stop_are_recorded_at_session_end(self):
+        self._record_event("subagent_start", "Explore")
+        self.run_hook(self.make_payload())
+        with self.agent_transcript.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(_assistant_record("msg_2", "2026-05-01T10:05:00.000Z")) + "\n")
+        self.run_hook({**self.make_payload(), "hook_event_name": "SessionEnd", "reason": "other"})
+        self.assertEqual(self._message_ids(), ["msg_1", "msg_2"])
+
+
+class TestTranscriptBeingWritten(_BaseFixture):
+    """Issue #141: 末尾が書きかけでも、書き終わった message は記録し、残りは次回に拾う。"""
+
+    def test_truncated_last_line(self):
+        done = json.dumps(_assistant_record("m1", "2026-05-01T10:00:00.000Z")).encode()
+        record = _assistant_record("m2", "2026-05-01T10:00:01.000Z")
+        record["message"]["content"] = [{"type": "text", "text": "あ"}]
+        last = json.dumps(record, ensure_ascii=False).encode()
+        inside_character = last.index("あ".encode()) + 1
+        for cut in (10, inside_character):
+            with self.subTest(cut=cut):
+                self.usage_file.unlink(missing_ok=True)
+                self.transcript.write_bytes(done + b"\n" + last[:cut])
+                self.run_hook(self.make_payload())
+                self.assertEqual([e["message_id"] for e in self.assistant_usage_events()], ["m1"])
+                self.transcript.write_bytes(done + b"\n" + last + b"\n")
+                self.run_hook(self.make_payload())
+                self.assertEqual(
+                    [e["message_id"] for e in self.assistant_usage_events()], ["m1", "m2"])
+
+
 class TestDedupByMessageId(_BaseFixture):
     def test_double_invocation_no_duplicate(self):
         _write_jsonl(self.transcript, [
