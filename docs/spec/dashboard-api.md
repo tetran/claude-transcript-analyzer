@@ -401,6 +401,8 @@ trade-off:
   `docs/reference/subagent-invocation-pairing.md` を参照。
   duration が観測できなかった invocation は計算対象外なので `sample_count <= count` の
   関係が常に成り立つ
+- `count`: 実行の回数。同じ agent ID の開始と完了は時間差に関係なく 1 件、再開された agent は実行ごとに
+  1 件。agent ID の無い旧 event は 1 秒の時間窓で同定する。
 - `sample_count`: percentile 計算に入った sample 数 (= duration が None でない invocation 数)
 - 計算手法: `statistics.quantiles(data, n=100, method="inclusive")` で 99 cuts を取り
   index 49/89/98 を採用 (= **Excel `PERCENTILE.INC` 等価**、線形補間)。

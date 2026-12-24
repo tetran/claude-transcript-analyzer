@@ -280,7 +280,8 @@ transcript では同じ内容が `toolUseResult` に入る。
 > **設計メモ — 観測点の役割分担**
 > `PostToolUse(Task\|Agent)` を **正規観測点** として `event_type: subagent_start` で記録する（count 集計の主ソース）。
 > `SubagentStart` hook 由来は補助観測として `event_type: subagent_lifecycle_start` で別個に記録する。
-> 集計側 (`analyzer.subagent.aggregate_subagent_metrics`) は `(session_id, subagent_type)` バケット内で
+> 集計側 (`analyzer.subagent`) は、同じ agent ID の両ソースを時間差に関係なく 1 件にまとめ、再開された agent は実行ごとに 1 件と数える。
+> agent ID の無い旧 event は、`(session_id, subagent_type)` バケット内で
 > 両ソースを timestamp 順マージし `INVOCATION_MERGE_WINDOW_SECONDS` (1 秒) 以内なら同一 invocation の重複扱い、
 > それ以上離れていれば別 invocation として count する。これにより：
 > - 両 hook 並列発火 → 1 invocation（重複統合）

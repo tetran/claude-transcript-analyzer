@@ -19,7 +19,37 @@ Subagent 起動 hook は **`PostToolUse(Task|Agent)`** を **正規観測点** �
 
 count に入れる正規観測点を 1 本に固定しないと double-count するし、 かといって PostToolUse だけにすると lifecycle のみで来る invocation を 取りこぼす。**event_type を分けて両方残し、aggregator 側で invocation 同定を担う** ことで取りこぼし・二重計上のどちらも避ける。
 
-## Invocation 同定 — `(session, type)` バケット内の timestamp 順マージ
+## Invocation 同定 — agent id がある event (Issue #137)
+
+`subagent_id` を持つ event は、`_agent_runs()` が **run** (1 回の実行) に分け、**1 run = 1 invocation** と数える。
+
+- 同じ ID の SubagentStart と PostToolUse は、**時間差に関係なく** 1 件。同期実行では SubagentStart が開始時、
+  PostToolUse が完了時に届くので、時間窓では束ねられない
+- 並行して起動した同 type の agent は、1 秒以内でも ID が違えば別の invocation
+- 対応する SubagentStart が無い PostToolUse (hook の取りこぼし、`web-fetch`) も 1 件
+
+### 再開 (resume) された agent は、実行のたびに 1 件と数える
+
+再開されると、同じ ID で SubagentStart / SubagentStop がもう 1 組発火する。PostToolUse(Agent) は最初の起動の
+1 回だけである。実データでは、再開を含む session で SubagentStart と SubagentStop の件数が一致し、
+PostToolUse は agent 1 つにつき 1 件以下だった。つまり SubagentStart 1 回が実行 1 回に当たる。
+
+agent 1 つを 1 件とする案は採らない。理由は次の 3 つ。
+
+- 再開は新しい作業で、token も使う。後日の再開を 1 件目に含めると、その日の利用が daily trend や期間切替から消える
+- 所要時間は実行ごとに測る (待機時間を含めない)。件数も実行ごとなら、1 件に対して sample は最大 1 つになる
+- `subagent_id` の無い旧 event も、再開を別の件として数えてきた
+
+そのため、件数は「Agent tool を呼んだ回数」より多くなりうる。
+
+### 片方の hook にしか ID が無い場合
+
+teammate の起動などで PostToolUse に `agentId` が無いときは、次節の時間窓で SubagentStart と合わせる。
+起動の拒否 (`success: false`) は agent が生まれていないので、SubagentStart とは合わせない。
+
+## Invocation 同定 (旧 event) — `(session, type)` バケット内の timestamp 順マージ
+
+`subagent_id` の無い event だけに使う (`_merge_by_time()`)。過去の件数を変えないため、規則は変えていない。
 
 `(session_id, subagent_type)` バケットごとに `subagent_start` と `subagent_lifecycle_start` を **timestamp 順マージ** して invocation を 構築する。判定ルール:
 
@@ -37,25 +67,17 @@ for each pair (start_ev, lifecycle_ev) in time-sorted bucket:
 - それ以上離れていれば **別 invocation**
 - これにより両方発火・lifecycle のみ・start のみ・disjoint な flaky パターンすべてを取りこぼさず・二重計上もせず数える
 
-これは時系列近似である。`subagent_id` を記録するようになった後 (Issue #137) も、**件数の同定はこの近似のまま**
-にしている。所要時間の対応付けだけを ID に切り替え、件数の変化と混ざらないようにするため。
-
-近似には既知のずれがある。同期実行では SubagentStart が開始時、PostToolUse が完了時に届くので、
-1 秒を超える実行は 2 件に数えられる。同 type の並行起動でも余分に数えることがある。
+これは時系列近似で、既知のずれがある。1 秒を超える同期実行は 2 件に数えられ、同 type の並行起動でも
+余分に数えることがある。そのため、旧 event を含む期間の件数は実態より多めに出る。
 
 ## 所要時間 — agent id による対応付け (Issue #137)
 
-`subagent_id` を持つ event は `_agent_runs()` が **run** (1 回の実行) に分ける。再開 (resume) された agent は
-同じ ID で SubagentStart / SubagentStop を繰り返すため、ID だけでは 1 対 1 にならない。
+所要時間は run ごとに測る。
 
-- SubagentStart ごとに 1 run。対応する SubagentStart が無い PostToolUse も 1 run とする
 - stop は、直前に始まった run の終了とみなす。同じ run への 2 件目以降は多重発火として捨てる
 - 所要時間は、同期実行なら `start.duration_ms` (`totalDurationMs`)、それ以外は開始から stop まで
 - stop の無い run は **所要時間なし**。0 や `launch_duration_ms` で埋めない
 - 再開までの待機時間はどの run にも含まれない
-
-run は件数を変えずに invocation へ割り当てる (`_assign_runs()`)。同期実行が 2 件に数えられる場合も、
-所要時間は PostToolUse 側の 1 件だけが持つので、sample が重複しない。
 
 `subagent_id` の無い旧 event は、次節の時刻による対応付けのまま扱う。
 
@@ -302,8 +324,10 @@ semantic 変更 (本 PR の dedup 追加など) は dashboard 経路にも自動
 
 | 概念 | 実装場所 |
 |---|---|
-| agent id による run 分割 / 割り当て | `analyzer.subagent._agent_runs()` / `_assign_runs()` |
-| invocation 同定 | `analyzer.subagent._build_invocations()` / `_process_bucket()` |
+| 全集計が共有する invocation 列 | `analyzer.subagent._iter_buckets()` |
+| invocation 同定 | `analyzer.subagent._build_invocations()` |
+| agent id による run 分割 | `analyzer.subagent._agent_runs()` |
+| 旧 event の時間窓マージ | `analyzer.subagent._merge_by_time()` |
 | failure / duration ペアリング | `analyzer.subagent.aggregate_subagent_metrics()` |
 | pair-with-stop (cross-bucket attribution) | `analyzer.subagent._pair_invocations_with_stops()` |
 | ヘッドライン用代表イベント | `analyzer.subagent.usage_invocation_events()` |
