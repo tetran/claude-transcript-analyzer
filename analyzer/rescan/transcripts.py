@@ -159,7 +159,9 @@ def _extract_events_from_row(row: dict) -> list[dict]:
     return events
 
 
-def _scan_transcript_file(path: Path) -> list[dict]:
+def _scan_transcript_file(path: Path, seen_uuids: set[str] | None = None) -> list[dict]:
+    """`seen_uuids` にある行は、fork で写された履歴なので飛ばす。読んだ行はそこに加える。"""
+    seen_uuids = set() if seen_uuids is None else seen_uuids
     events = []
     try:
         with path.open(encoding="utf-8") as f:
@@ -172,7 +174,13 @@ def _scan_transcript_file(path: Path) -> list[dict]:
                 except json.JSONDecodeError as e:
                     print(f"WARN: JSON parse error in {path}: {e}", file=sys.stderr)
                     continue
-                events.extend(_extract_events_from_row(row))
+                row_events = _extract_events_from_row(row)
+                uuid = row.get("uuid")
+                if row_events and uuid:
+                    if uuid in seen_uuids:
+                        continue
+                    seen_uuids.add(uuid)
+                events.extend(row_events)
     except OSError as e:
         print(f"WARN: cannot read {path}: {e}", file=sys.stderr)
         return []
@@ -309,12 +317,33 @@ def scan_assistant_usage_for_session(
     return events
 
 
+def _fork_depth(path: Path) -> int:
+    """fork を何回経た session か。会話より前にある `derived-from` 行で判定する。"""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("type") in ("user", "assistant"):
+                    return 0
+                if row.get("type") == "derived-from":
+                    parents = row.get("sessions") or []
+                    return sum(p.get("via") == "fork" for p in parents if isinstance(p, dict))
+    except OSError:
+        pass
+    return 0
+
+
 def scan_all(transcripts_dir: Path) -> list[dict]:
-    files = _find_transcript_files(transcripts_dir)
+    # 写された履歴を元の session の記録として残すため、fork 元を先に読む
+    files = sorted(_find_transcript_files(transcripts_dir), key=_fork_depth)
     all_events = []
+    seen_uuids: set[str] = set()
     for f in files:
         print(f"Scanning {f} ...", file=sys.stderr)
-        all_events.extend(_scan_transcript_file(f))
+        all_events.extend(_scan_transcript_file(f, seen_uuids))
         session_id = f.stem
         cwd, first_ts = _derive_session_metadata(f)
         project = _project_from_cwd(cwd) if cwd else ""

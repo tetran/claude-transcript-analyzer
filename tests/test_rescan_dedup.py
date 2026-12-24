@@ -301,6 +301,54 @@ class TestEventsWithoutId:
         assert _counts(usage_file)["skill_tool"] == 2
 
 
+class TestForkedTranscript:
+    """fork 先の transcript には、fork 元の行が同じ uuid で写されている"""
+
+    def _copied(self, prompt_ids: bool = True) -> list[dict]:
+        def copy(row: dict) -> dict:
+            copied = {**row, "sessionId": "a-fork"}
+            if "promptId" in row:
+                copied["promptId"] = "p-fork"
+                if not prompt_ids:
+                    del copied["turnPromptId"]
+            return copied
+        return [copy(row) for row in _SESSION]
+
+    def _write_fork(self, projects: Path, prompt_ids: bool = True) -> None:
+        own = [
+            _slash_row("/a", "p-fork", "u-own", 20, session="a-fork"),
+            _message_row("m-own", "u-own2", 21, session="a-fork"),
+        ]
+        _write_transcript(
+            projects, [_fork_marker(["s1"])] + self._copied(prompt_ids) + own, session="a-fork"
+        )
+
+    @pytest.mark.parametrize("prompt_ids", [True, False])
+    def test_copied_history_is_recorded_once_for_the_original(self, projects, usage_file, prompt_ids):
+        _write_transcript(projects, _SESSION)
+        self._write_fork(projects, prompt_ids)
+        for _ in range(2):
+            _rescan(projects, usage_file)
+            by_session = Counter((ev["session_id"], ev["event_type"]) for ev in _events(usage_file))
+            assert by_session == {
+                **{("s1", event_type): n for event_type, n in _SESSION_COUNTS.items()},
+                ("a-fork", "session_start"): 1,
+                ("a-fork", "user_slash_command"): 1,
+                ("a-fork", "assistant_usage"): 1,
+            }
+
+    def test_original_transcript_is_gone(self, projects, usage_file):
+        """fork 元の transcript が保持期間を過ぎて消えても、記録済みの分は増えない"""
+        _write_transcript(projects, _SESSION)
+        _rescan(projects, usage_file)
+        (projects / "-p-proj" / "s1.jsonl").unlink()
+        self._write_fork(projects)
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == _SESSION_COUNTS + Counter(
+            session_start=1, user_slash_command=1, assistant_usage=1,
+        )
+
+
 class TestArchivedEvents:
     def _archive(self, usage_file: Path) -> None:
         archive = usage_file.parent / "archive" / "2026-12.jsonl.gz"
