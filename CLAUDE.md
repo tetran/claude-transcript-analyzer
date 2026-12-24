@@ -16,7 +16,7 @@ Claude Code activity
   │  PostToolUse(Skill)               →  hooks/record_skill.py
   │  PostToolUseFailure(Skill)        →  hooks/record_skill.py
   │  UserPromptSubmit                 →  hooks/record_skill.py
-  │  UserPromptExpansion              →  hooks/record_skill.py   (primary path for slash-command observation)
+  │  UserPromptExpansion              →  hooks/record_skill.py   (pairs with UserPromptSubmit; supplies the resolved command name)
   │  PostToolUse(Task|Agent)          →  hooks/record_subagent.py
   │  PostToolUseFailure(Task|Agent)   →  hooks/record_subagent.py
   │  SubagentStart / SubagentStop     →  hooks/record_subagent.py

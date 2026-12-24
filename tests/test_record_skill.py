@@ -3,7 +3,15 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from analyzer.slash_command import resolve_slash_commands  # noqa: E402
+from hooks import record_skill  # noqa: E402
 
 SCRIPT = Path(__file__).parent.parent / "hooks" / "record_skill.py"
 
@@ -21,6 +29,11 @@ def run_script(stdin_data: dict, usage_jsonl: str) -> subprocess.CompletedProces
 
 
 def read_events(path: str) -> list[dict]:
+    """件数に数える event だけを返す (hook の対応付け event は除く)。"""
+    return [ev for ev in read_all_events(path) if ev["event_type"] != "slash_command_pair"]
+
+
+def read_all_events(path: str) -> list[dict]:
     p = Path(path)
     if not p.exists():
         return []
@@ -664,6 +677,236 @@ class TestUserPromptExpansionDedup:
         events = read_events(usage_file)
         assert len(events) == 1
         assert events[0]["skill"] == "/codex-review"
+
+    def test_submit_then_expansion_records_only_once(self, tmp_path):
+        """Issue #140: submit が先に発火する順序でも 1 件のみ"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script(self._submit("/insights"), usage_file)
+        run_script(self._expansion("insights"), usage_file)
+        assert [e["skill"] for e in read_events(usage_file)] == ["/insights"]
+
+    def test_repeated_submit_expansion_pairs_count_each_invocation(self, tmp_path):
+        """同じコマンドを続けて 2 回起動 → 2 件"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        for _ in range(2):
+            run_script(self._submit("/insights"), usage_file)
+            run_script(self._expansion("insights"), usage_file)
+        assert len(read_events(usage_file)) == 2
+
+    def test_two_consecutive_expansions_without_submit_both_recorded(self, tmp_path):
+        """expansion だけの経路では連打も両方記録される"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("insights"), usage_file)
+        assert len(read_events(usage_file)) == 2
+
+    def test_expansion_outside_window_of_old_submit_is_recorded(self, tmp_path):
+        """時間窓を越えた古い submit とは dedup されない"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        old_event = {
+            "event_type": "user_slash_command",
+            "skill": "/insights",
+            "args": "",
+            "source": "submit",
+            "project": "chirper",
+            "session_id": "s1",
+            "timestamp": "2020-01-01T00:00:00+00:00",
+        }
+        Path(usage_file).write_text(json.dumps(old_event) + "\n", encoding="utf-8")
+        run_script(self._expansion("insights"), usage_file)
+        assert len(read_events(usage_file)) == 2
+
+    def test_simultaneous_hooks_record_only_once(self, tmp_path, monkeypatch):
+        """確認と追記の間に相手が割り込めるなら、両者が必ず確認後に出会って 2 件になる"""
+        usage_file = tmp_path / "usage.jsonl"
+        monkeypatch.setattr(record_skill, "DATA_FILE", usage_file)
+        monkeypatch.setenv("USAGE_JSONL_LOCK", str(tmp_path / "usage.lock"))
+        both_have_read = threading.Barrier(2)
+        read_recent = record_skill._read_recent_slash_events
+
+        def read_then_wait_for_other() -> list[dict]:
+            events = read_recent()
+            try:
+                both_have_read.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            return events
+
+        monkeypatch.setattr(record_skill, "_read_recent_slash_events", read_then_wait_for_other)
+        hooks = [
+            threading.Thread(target=handler, args=(payload,))
+            for handler, payload in (
+                (record_skill._handle_user_prompt_submit, self._submit("/insights")),
+                (record_skill._handle_user_prompt_expansion, self._expansion("insights")),
+            )
+        ]
+        for hook in hooks:
+            hook.start()
+        for hook in hooks:
+            hook.join(timeout=30)
+        assert both_have_read.broken
+        assert len(read_events(str(usage_file))) == 1
+
+
+class TestPromptIdPairing:
+    """Issue #140: 両イベント共通の prompt_id で同じ起動を対応付ける"""
+
+    def _submit(self, prompt: str, prompt_id: str | None = "p1") -> dict:
+        return {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": prompt,
+            "session_id": "s1",
+            "cwd": "/p/proj",
+            **({"prompt_id": prompt_id} if prompt_id else {}),
+        }
+
+    def _expansion(self, name: str, prompt_id: str | None = "p1") -> dict:
+        return {
+            "hook_event_name": "UserPromptExpansion",
+            "expansion_type": "slash_command",
+            "command_name": name,
+            "session_id": "s1",
+            "cwd": "/p/proj",
+            **({"prompt_id": prompt_id} if prompt_id else {}),
+        }
+
+    def _recorded_skills(self, tmp_path, *payloads: dict) -> list[str]:
+        usage_file = str(tmp_path / "usage.jsonl")
+        for payload in payloads:
+            run_script(payload, usage_file)
+        return [e["skill"] for e in read_events(usage_file)]
+
+    def _write_old_submit(self, usage_file: Path, trailing: str = "") -> None:
+        old_event = {
+            "event_type": "user_slash_command",
+            "skill": "/insights",
+            "args": "",
+            "source": "submit",
+            "project": "proj",
+            "session_id": "s1",
+            "timestamp": "2020-01-01T00:00:00+00:00",
+            "prompt_id": "p1",
+        }
+        usage_file.write_text(json.dumps(old_event) + "\n" + trailing, encoding="utf-8")
+
+    def test_prompt_id_is_recorded(self, tmp_path):
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script(self._submit("/a", "p1"), usage_file)
+        run_script(self._expansion("b", "p2"), usage_file)
+        assert [e["prompt_id"] for e in read_events(usage_file)] == ["p1", "p2"]
+
+    def test_prompt_id_key_is_omitted_when_payload_lacks_it(self, tmp_path):
+        usage_file = str(tmp_path / "usage.jsonl")
+        run_script(self._submit("/a", None), usage_file)
+        assert "prompt_id" not in read_events(usage_file)[0]
+
+    def test_different_prompt_ids_are_separate_invocations(self, tmp_path):
+        """時間窓の中でも prompt_id が違えば別の起動 (mixed-mode の undercount 防止)"""
+        assert self._recorded_skills(
+            tmp_path, self._expansion("a", "p1"), self._submit("/a", "p2")
+        ) == ["/a", "/a"]
+
+    def test_same_prompt_id_pairs_beyond_time_window(self, tmp_path):
+        """他の submit hook が遅く expansion が時間窓より後に来ても 1 件"""
+        usage_file = tmp_path / "usage.jsonl"
+        self._write_old_submit(usage_file)
+        run_script(self._expansion("insights"), str(usage_file))
+        assert len(read_events(str(usage_file))) == 1
+
+    def test_pairs_across_large_burst_from_other_session(self, tmp_path):
+        """submit と expansion の間に別 session の Stop が大量追記しても 1 件"""
+        usage_file = tmp_path / "usage.jsonl"
+        burst = (json.dumps({"event_type": "assistant_usage", "pad": "x" * 300}) + "\n") * 900
+        self._write_old_submit(usage_file, trailing=burst)
+        run_script(self._expansion("insights"), str(usage_file))
+        slash = [
+            e for e in read_events(str(usage_file)) if e["event_type"] == "user_slash_command"
+        ]
+        assert len(slash) == 1
+
+    def test_falls_back_to_time_window_when_only_one_side_has_prompt_id(self, tmp_path):
+        assert self._recorded_skills(
+            tmp_path, self._submit("/a", None), self._expansion("a", "p1")
+        ) == ["/a"]
+
+    def test_short_name_pairs_with_namespaced_expansion(self, tmp_path):
+        """`/a` と打つと expansion の command_name は `plugin:a` になりうる"""
+        assert len(self._recorded_skills(
+            tmp_path, self._submit("/a"), self._expansion("plugin:a")
+        )) == 1
+
+    def test_short_name_pairs_when_expansion_comes_first(self, tmp_path):
+        assert len(self._recorded_skills(
+            tmp_path, self._expansion("plugin:a"), self._submit("/a")
+        )) == 1
+
+    def test_partial_name_match_is_not_paired(self, tmp_path):
+        assert len(self._recorded_skills(
+            tmp_path, self._submit("/a"), self._expansion("plugin:not-a")
+        )) == 2
+
+    def test_stacked_commands_are_all_recorded(self, tmp_path):
+        """`/a /b` は 1 つの prompt_id で expansion が 2 回来る → 2 件"""
+        assert self._recorded_skills(
+            tmp_path, self._submit("/a /b"), self._expansion("a"), self._expansion("b")
+        ) == ["/a", "/b"]
+
+    def test_repeated_stacked_command_counts_each(self, tmp_path):
+        """1 件の submit が打ち消す expansion は 1 件だけ"""
+        assert self._recorded_skills(
+            tmp_path, self._submit("/a /a"), self._expansion("a"), self._expansion("a")
+        ) == ["/a", "/a"]
+
+    def test_stacked_same_short_name_keeps_both_commands(self, tmp_path):
+        assert self._recorded_skills(
+            tmp_path, self._submit("/a /p:a"), self._expansion("a"), self._expansion("p:a")
+        ) == ["/a", "/p:a"]
+
+    def test_expansion_only_invocation_after_a_pair_is_recorded(self, tmp_path):
+        """prompt_id が無くても、対応付け済みの記録は次の起動を打ち消さない"""
+        assert self._recorded_skills(
+            tmp_path,
+            self._submit("/a", None),
+            self._expansion("a", None),
+            self._expansion("a", None),
+        ) == ["/a", "/a"]
+
+
+class TestResolvedName:
+    """Issue #140: `/a` の起動は、解決後の `/p:a` として集計される"""
+
+    def _payloads(self, prompt_id: str | None) -> tuple[dict, dict]:
+        common = {"session_id": "s1", "cwd": "/w/proj"}
+        if prompt_id:
+            common["prompt_id"] = prompt_id
+        return (
+            {**common, "hook_event_name": "UserPromptSubmit", "prompt": "/a"},
+            {
+                **common,
+                "hook_event_name": "UserPromptExpansion",
+                "expansion_type": "slash_command",
+                "command_name": "p:a",
+            },
+        )
+
+    @pytest.mark.parametrize("prompt_id", ["p1", None])
+    @pytest.mark.parametrize("expansion_first", [False, True])
+    def test_short_input_resolves_to_full_name(self, tmp_path, prompt_id, expansion_first):
+        usage_file = str(tmp_path / "usage.jsonl")
+        payloads = self._payloads(prompt_id)
+        for payload in reversed(payloads) if expansion_first else payloads:
+            run_script(payload, usage_file)
+        resolved = resolve_slash_commands(read_all_events(usage_file))
+        assert [(e["event_type"], e["skill"]) for e in resolved] == [("user_slash_command", "/p:a")]
+
+    def test_pair_shares_timestamp_with_the_record(self, tmp_path):
+        """archive は timestamp の月で移送するため、同じ値なら必ず一緒に動く"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        for payload in self._payloads("p1"):
+            run_script(payload, usage_file)
+        recorded, pair = read_all_events(usage_file)
+        assert pair["event_type"] == "slash_command_pair"
+        assert pair["timestamp"] == recorded["timestamp"]
 
 
 class TestEdgeCases:

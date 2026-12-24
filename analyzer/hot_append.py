@@ -24,14 +24,15 @@ usage.jsonl への lock 付き append (Issue #30 Phase A1 + codex 5th review P1
 
 設計上の不変条件:
 - 非競合 hot path の overhead は ~µs オーダー (lock acquire + write + release)
-- 競合時の wait は archive_usage.py の EX hold duration で bounded
+- 競合時の wait は EX の hold duration で bounded。EX を取るのは archive_usage.py と
+  `append_derived_event` (slash コマンドの hook)。後者はファイル末尾の読み取りと 1 行の追記のみ
 - record_*.py 全てがこのモジュール経由で append することで lock の取りこぼしを防ぐ
 """
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from analyzer.platform import lock as _lock
 
@@ -101,6 +102,35 @@ def _write_event_line(data_file: Path, event: dict) -> None:
         f.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 
+def _append_under_lock(
+    data_file: Path,
+    event: dict,
+    lock_path: Optional[Path],
+    acquire: Callable[..., None],
+    derive: Callable[[dict], dict],
+) -> None:
+    data_file.parent.mkdir(parents=True, exist_ok=True)
+
+    lock_file = _resolve_lock_path(data_file, lock_path)
+
+    fd = _lock.open_lock_file(lock_file)
+    try:
+        try:
+            acquire(fd, blocking=True)
+        except OSError:
+            # 異常系: signal 起因等 / Windows LK_LOCK 10 秒超 retry 失敗。
+            # silent drop よりは alert で観測可能にする。
+            _record_drop_alert(event)
+            return
+
+        try:
+            _write_event_line(data_file, derive(event))
+        finally:
+            _lock.release(fd)
+    finally:
+        os.close(fd)
+
+
 def append_event(
     data_file: Path,
     event: dict,
@@ -116,23 +146,19 @@ def append_event(
     lock acquire が `OSError` で失敗した場合 (signal 起因等の異常系) のみ
     health_alerts.jsonl に drop alert を 1 行記録して silent return する。
     """
-    data_file.parent.mkdir(parents=True, exist_ok=True)
+    _append_under_lock(data_file, event, lock_path, _lock.acquire_shared, lambda ev: ev)
 
-    lock_file = _resolve_lock_path(data_file, lock_path)
 
-    fd = _lock.open_lock_file(lock_file)
-    try:
-        try:
-            _lock.acquire_shared(fd, blocking=True)
-        except OSError:
-            # 異常系: signal 起因等 / Windows LK_LOCK 10 秒超 retry 失敗。
-            # silent drop よりは alert で観測可能にする。
-            _record_drop_alert(event)
-            return
+def append_derived_event(
+    data_file: Path,
+    event: dict,
+    derive: Callable[[dict], dict],
+    *,
+    lock_path: Optional[Path] = None,
+) -> None:
+    """`derive(event)` の結果を追記する。`derive` が読む既存の記録と追記は不可分。
 
-        try:
-            _write_event_line(data_file, event)
-        finally:
-            _lock.release(fd)
-    finally:
-        os.close(fd)
+    SH では別プロセスの hook 同士が、互いの記録が無い状態を同時に読みうるため EX を取る。
+    lock acquire 失敗時の扱いは `append_event` と同じ。
+    """
+    _append_under_lock(data_file, event, lock_path, _lock.acquire_exclusive, derive)

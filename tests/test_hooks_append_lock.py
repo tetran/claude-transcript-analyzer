@@ -75,6 +75,35 @@ class TestSharedLockAcquire:
         assert data_file.exists()
 
 
+class TestAppendDerivedEvent:
+    """Issue #140: 既存の記録の確認と追記を 1 つの排他区間で行う append"""
+
+    def test_appends_what_derive_returns(self, tmp_path, fresh_append_module):
+        data_file = tmp_path / "usage.jsonl"
+        fresh_append_module.append_derived_event(
+            data_file, {"event_type": "x"}, lambda event: {**event, "extra": 1}
+        )
+        assert _read_lines(data_file) == [{"event_type": "x", "extra": 1}]
+
+    def test_derive_runs_while_other_appenders_are_locked_out(self, tmp_path, fresh_append_module):
+        def is_locked_out() -> bool:
+            fd = _lock.open_lock_file(tmp_path / "custom.lock")
+            try:
+                _lock.acquire_shared(fd, blocking=False)
+            except OSError:
+                return True
+            finally:
+                os.close(fd)
+            return False
+
+        fresh_append_module.append_derived_event(
+            tmp_path / "usage.jsonl",
+            {"event_type": "x"},
+            lambda event: {**event, "locked_out": is_locked_out()},
+        )
+        assert _read_lines(tmp_path / "usage.jsonl") == [{"event_type": "x", "locked_out": True}]
+
+
 # ---------------------------------------------------------------------------
 # TestArchiveContention: archive job (LOCK_EX) と並行 — 5 retry × 100ms で待機後成功
 # ---------------------------------------------------------------------------
