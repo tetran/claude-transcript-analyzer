@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analyzer.rescan.assistant_usage import _parse_iso  # noqa: E402
-from analyzer.rescan.transcripts import _scan_transcript_file  # noqa: E402
+from analyzer.rescan.transcripts import _extract_events_from_row  # noqa: E402
 
 _DEFAULT_DATA_FILE = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 _DEFAULT_ALERTS_FILE = (
@@ -30,22 +30,82 @@ DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_DATA_FILE)))
 ALERTS_FILE = Path(os.environ.get("HEALTH_ALERTS_JSONL", str(_DEFAULT_ALERTS_FILE)))
 
 
+def _read_jsonl(path: Path) -> list[dict]:
+    """JSONL の object 行を返す。壊れた行 (書き込み途中の末尾など) は飛ばす。"""
+    if not path.exists():
+        return []
+    rows = []
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
 def _load_usage_events_for_session(usage_file: Path, session_id: str) -> list[dict]:
     """usage.jsonl から指定 session_id のイベントを読み込む。"""
-    if not usage_file.exists():
-        return []
-    events = []
-    for line in usage_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if ev.get("session_id") == session_id:
-            events.append(ev)
-    return events
+    return [ev for ev in _read_jsonl(usage_file) if ev.get("session_id") == session_id]
+
+
+def _content(row: dict):
+    message = row.get("message")
+    return message.get("content") if isinstance(message, dict) else row.get("content")
+
+
+def _blocks(row: dict) -> list[dict]:
+    content = _content(row)
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _failed_tool_use_ids(rows: list[dict]) -> set[str]:
+    return {
+        block.get("tool_use_id", "")
+        for row in rows
+        for block in _blocks(row)
+        if block.get("type") == "tool_result" and block.get("is_error")
+    }
+
+
+def _local_command_uuids(rows: list[dict]) -> set[str]:
+    """prompt に展開されず、Claude Code の中だけで処理されたコマンドの行。
+
+    直後の子の行が `<local-command-stdout>` になる。
+    """
+    return {
+        row["parentUuid"]
+        for row in rows
+        if row.get("parentUuid") and str(_content(row)).startswith("<local-command-stdout>")
+    }
+
+
+def _without_tool_uses(row: dict, tool_use_ids: set[str]) -> dict:
+    if not any(block.get("id") in tool_use_ids for block in _blocks(row)):
+        return row
+    kept = [block for block in _blocks(row) if block.get("id") not in tool_use_ids]
+    return {**row, "message": {**row["message"], "content": kept}}
+
+
+def _expected_events(rows: list[dict], usage_events: list[dict]) -> list[dict]:
+    """transcript の行のうち、hook が発火したはずの event。
+
+    実行前の拒否 (入力の検証エラー / 権限の拒否) と中断では、PostToolUse も
+    PostToolUseFailure も発火しない。
+    """
+    # 失敗を一律には除かない: PostToolUseFailure が記録した分まで除くと、usage 側だけが
+    # 1 件多くなり、別の記録漏れを打ち消す
+    recorded_ids = {ev["tool_use_id"] for ev in usage_events if ev.get("tool_use_id")}
+    unfired_ids = _failed_tool_use_ids(rows) - recorded_ids
+    local_uuids = _local_command_uuids(rows)
+    return [
+        event
+        for row in rows
+        if row.get("uuid") not in local_uuids
+        for event in _extract_events_from_row(_without_tool_uses(row, unfired_ids))
+    ]
 
 
 def _recording_started_at(usage_events: list[dict]) -> datetime | None:
@@ -80,21 +140,10 @@ def _alert_fingerprint(session_id: str, missing_types: list[str]) -> str:
 
 def _existing_fingerprints(alerts_file: Path) -> set[str]:
     """既存アラートのフィンガープリント集合を返す。"""
-    if not alerts_file.exists():
-        return set()
-    fps = set()
-    for line in alerts_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            alert = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        sid = alert.get("session_id", "")
-        mtypes = alert.get("missing_types", [])
-        fps.add(_alert_fingerprint(sid, mtypes))
-    return fps
+    return {
+        _alert_fingerprint(alert.get("session_id", ""), alert.get("missing_types", []))
+        for alert in _read_jsonl(alerts_file)
+    }
 
 
 def _project_from_cwd(cwd: str) -> str:
@@ -147,7 +196,8 @@ def handle_stop(
 
     usage_events = _load_usage_events_for_session(usage_file, session_id)
     transcript_events = _since(
-        _scan_transcript_file(transcript_path), _recording_started_at(usage_events)
+        _expected_events(_read_jsonl(transcript_path), usage_events),
+        _recording_started_at(usage_events),
     )
 
     # timestamp を除いたイベント種別ごとの件数で照合

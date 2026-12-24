@@ -535,3 +535,75 @@ class TestEventsHooksCouldNotRecord:
             [self._usage("session_start")],
         )
         assert [a["missing_count"] for a in alerts] == [1]
+
+    def _tool_result(self, tool_use_id: str, content: str, is_error: bool) -> dict:
+        return self._row("user", [{
+            "type": "tool_result", "tool_use_id": tool_use_id,
+            "content": content, "is_error": is_error,
+        }])
+
+    def test_tool_call_rejected_before_execution_is_ignored(self, tmp_path):
+        """入力の検証エラー / 権限の拒否 / 中断では PostToolUse も PostToolUseFailure も発火しない"""
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("assistant", [{**make_skill_block("none"), "id": "t1"}]),
+                self._tool_result("t1", "<tool_use_error>Unknown skill: none</tool_use_error>", True),
+            ],
+            [self._usage("session_start")],
+        )
+        assert alerts == []
+
+    def test_recorded_failure_does_not_hide_a_miss(self, tmp_path):
+        """PostToolUseFailure が記録した失敗は、件数の両側に残る"""
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("assistant", [{**make_task_block("no-such-type"), "id": "t1"}]),
+                self._tool_result("t1", "Agent type 'no-such-type' not found", True),
+                self._row("assistant", [{**make_task_block("Plan"), "id": "t2"}]),
+                self._tool_result("t2", "done", False),
+            ],
+            [
+                self._usage("session_start"),
+                self._usage("subagent_start", tool_use_id="t1", success=False),
+            ],
+        )
+        assert [(a["missing_types"], a["missing_count"]) for a in alerts] == [(["subagent_start"], 1)]
+
+    def test_successful_call_without_record_is_reported(self, tmp_path):
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("assistant", [{**make_skill_block("commit"), "id": "t1"}]),
+                self._tool_result("t1", "Launching skill: commit", False),
+            ],
+            [self._usage("session_start")],
+        )
+        assert [a["missing_types"] for a in alerts] == [["skill_tool"]]
+
+    def test_local_command_is_ignored(self, tmp_path):
+        """/login 等は prompt に展開されず、UserPromptSubmit も UserPromptExpansion も発火しない"""
+        command = "<command-name>/login</command-name>\n<command-message>login</command-message>"
+        output = "<local-command-stdout>Login successful</local-command-stdout>"
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("user", command, uuid="u1"),
+                self._row("user", output, uuid="u2", parentUuid="u1"),
+            ],
+            [self._usage("session_start")],
+        )
+        assert alerts == []
+
+    def test_command_expanded_into_a_prompt_is_reported(self, tmp_path):
+        command = "<command-message>hi</command-message>\n<command-name>/hi</command-name>"
+        alerts = self._alerts(
+            tmp_path,
+            [
+                self._row("user", command, uuid="u1"),
+                self._row("user", [{"type": "text", "text": "Say hi"}], uuid="u2", parentUuid="u1"),
+            ],
+            [self._usage("session_start")],
+        )
+        assert [a["missing_types"] for a in alerts] == [["user_slash_command"]]
