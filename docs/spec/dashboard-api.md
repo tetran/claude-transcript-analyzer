@@ -941,7 +941,8 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
   参考値** で、価格改定で過去値も動く (`docs/reference/cost-calculation-design.md`
   §4)。4 桁丸め (USD 0.0001 = 1/100 セント)。
   cache write は `cache_creation_1h_tokens` 分を 1h 単価、残りを 5m 単価で計算する
-  (内訳の無い event は全量 5m 単価)
+  (内訳の無い event は全量 5m 単価)。
+  単価は event ごとに `model`・prompt の長さ・`speed` で決まる (下記「価格表」)
 - `service_tier_breakdown`: `{tier_name: assistant_usage event 数}`。
   `service_tier` 欠損 / null の event は **breakdown に出さない** (real value
   のみ集計、real-world data quirks をそのまま見せる)
@@ -961,6 +962,13 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 - 価格表 (per-1M-token rate) は `analyzer.cost.MODEL_PRICING` に pin
   (出典は同 module docstring 参照 — 2026-12-24 時点
   `https://platform.claude.com/docs/en/about-claude/pricing` から verbatim)
+- **長い prompt** (Issue #151): `input_tokens + cache_read_tokens + cache_creation_tokens` が
+  100,000 を超える event は、`LONG_PROMPT_PRICING` にある model (Haiku 5.5 のみ) なら output を含む
+  全単価をその表から取る。ちょうど 100,000 は通常の単価。session の合計では判定しない
+- **fast mode** (Issue #151): `speed` が `"fast"` の event は、`FAST_MODE_PRICING` にある model
+  (Fable 5.2 / Mythos 5.2 / Opus 5.6 / 5.5 / 5) なら全単価をその表から取る。
+  **表に無い model の `"fast"` は standard として計算する** (割増額が分からないため)。
+  `speed` の欠損、`null`、未知の値も standard とする
 - 未知 model は **Sonnet 4.6 fallback** で計算 (silent、UI を毒さない)
 - date-suffix 付き ID (`claude-haiku-4-5-20251001` 等) は token-boundary prefix
   match で base price 解決 (`claude-opus-4` $15 と `claude-opus-4-5` $5 の 3x
@@ -1035,8 +1043,8 @@ messages × cost の二軸 distribution を返す。
   (`tests/_model_family_cases.py`) でテストする
 - **`fable` は Mythos を含む** (Issue #149)。単価が同世代の Fable と同じで、提供先も限られるため、
   独立した family にしない
-- per-event cost: `analyzer.cost.calculate_message_cost(model, in, out, cr, cc, cc_1h)`
-  と同じ rate 表 (= 価格表 drift しない)
+- per-event cost: `analyzer.cost.calculate_event_cost(event)`。`session_breakdown` と
+  同じ関数を使う (= 価格表 drift しない)
 - 各 family の `messages` / `cost_usd` を sum、`messages_pct` / `cost_pct` は
   total に対する比率 (server 側で **丸めない**、UI 側で `Math.round(pct*100)`)
 - `cost_usd` / `cost_total` は 4 桁丸め (`session_breakdown.estimated_cost_usd`
