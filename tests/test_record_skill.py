@@ -326,7 +326,7 @@ class TestUserPromptSubmit:
         usage_file = str(tmp_path / "usage.jsonl")
         stdin = {
             "hook_event_name": "UserPromptSubmit",
-            "prompt": "<command-name>/insights</command-name>\nsome args",
+            "prompt": "<command-name>/patch-release</command-name>\nsome args",
             "session_id": "abc123",
             "cwd": "/Users/kkoichi/Developer/personal/chirper",
         }
@@ -336,7 +336,7 @@ class TestUserPromptSubmit:
         assert len(events) == 1
         ev = events[0]
         assert ev["event_type"] == "user_slash_command"
-        assert ev["skill"] == "/insights"
+        assert ev["skill"] == "/patch-release"
         assert ev["project"] == "chirper"
         assert ev["session_id"] == "abc123"
         assert "timestamp" in ev
@@ -488,10 +488,10 @@ class TestUserPromptExpansion:
         stdin = {
             "hook_event_name": "UserPromptExpansion",
             "expansion_type": "slash_command",
-            "command_name": "insights",
+            "command_name": "patch-release",
             "command_args": "",
             "command_source": "plugin",
-            "prompt": "/insights",
+            "prompt": "/patch-release",
             "session_id": "abc123",
             "cwd": "/Users/kkoichi/Developer/personal/chirper",
         }
@@ -501,7 +501,7 @@ class TestUserPromptExpansion:
         assert len(events) == 1
         ev = events[0]
         assert ev["event_type"] == "user_slash_command"
-        assert ev["skill"] == "/insights"
+        assert ev["skill"] == "/patch-release"
         assert ev["project"] == "chirper"
         assert ev["session_id"] == "abc123"
         assert "timestamp" in ev
@@ -512,13 +512,13 @@ class TestUserPromptExpansion:
         stdin = {
             "hook_event_name": "UserPromptExpansion",
             "expansion_type": "slash_command",
-            "command_name": "/insights",
+            "command_name": "/patch-release",
             "session_id": "s1",
             "cwd": "/p",
         }
         run_script(stdin, usage_file)
         ev = read_events(usage_file)[0]
-        assert ev["skill"] == "/insights"
+        assert ev["skill"] == "/patch-release"
 
     def test_mcp_prompt_expansion_is_ignored(self, tmp_path):
         """expansion_type が slash_command 以外（mcp_prompt 等）は記録せん"""
@@ -585,12 +585,12 @@ class TestUserPromptExpansionDedup:
     def test_expansion_then_submit_records_only_once(self, tmp_path):
         """同一 session/command の連続発火 → 1 件のみ"""
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._expansion("insights"), usage_file)
-        run_script(self._submit("/insights"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
+        run_script(self._submit("/patch-release"), usage_file)
         events = read_events(usage_file)
         assert len(events) == 1
         assert events[0]["event_type"] == "user_slash_command"
-        assert events[0]["skill"] == "/insights"
+        assert events[0]["skill"] == "/patch-release"
 
     def test_submit_alone_still_records(self, tmp_path):
         """UserPromptExpansion が来ない経路では従来通り Submit から記録（fallback）"""
@@ -602,40 +602,40 @@ class TestUserPromptExpansionDedup:
 
     def test_different_command_does_not_dedup(self, tmp_path):
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
         run_script(self._submit("/codex-review"), usage_file)
         events = read_events(usage_file)
         assert len(events) == 2
-        assert {e["skill"] for e in events} == {"/insights", "/codex-review"}
+        assert {e["skill"] for e in events} == {"/patch-release", "/codex-review"}
 
     def test_different_session_does_not_dedup(self, tmp_path):
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._expansion("insights", session="sA"), usage_file)
-        run_script(self._submit("/insights", session="sB"), usage_file)
+        run_script(self._expansion("patch-release", session="sA"), usage_file)
+        run_script(self._submit("/patch-release", session="sB"), usage_file)
         events = read_events(usage_file)
         assert len(events) == 2
 
     def test_two_unrelated_expansions_both_recorded(self, tmp_path):
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
         run_script(self._expansion("codex-review"), usage_file)
         events = read_events(usage_file)
         assert len(events) == 2
-        assert {e["skill"] for e in events} == {"/insights", "/codex-review"}
+        assert {e["skill"] for e in events} == {"/patch-release", "/codex-review"}
 
     def test_dedup_window_is_finite(self, tmp_path):
         """時間窓を越えた古い expansion とは dedup されへん（fallback で記録される）"""
         usage_file = str(tmp_path / "usage.jsonl")
         old_event = {
             "event_type": "user_slash_command",
-            "skill": "/insights",
+            "skill": "/patch-release",
             "args": "",
             "project": "chirper",
             "session_id": "s1",
             "timestamp": "2020-01-01T00:00:00+00:00",
         }
         Path(usage_file).write_text(json.dumps(old_event) + "\n", encoding="utf-8")
-        run_script(self._submit("/insights"), usage_file)
+        run_script(self._submit("/patch-release"), usage_file)
         events = read_events(usage_file)
         assert len(events) == 2
 
@@ -643,11 +643,11 @@ class TestUserPromptExpansionDedup:
         """Codex Finding A: UserPromptExpansion が来ない経路では submit 連打も
         両方記録される（dedup は expansion 由来との衝突に限定）"""
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._submit("/insights"), usage_file)
-        run_script(self._submit("/insights"), usage_file)
+        run_script(self._submit("/patch-release"), usage_file)
+        run_script(self._submit("/patch-release"), usage_file)
         events = read_events(usage_file)
         assert len(events) == 2
-        assert all(e["skill"] == "/insights" for e in events)
+        assert all(e["skill"] == "/patch-release" for e in events)
 
     def test_submit_records_source_field(self, tmp_path):
         """submit 由来のレコードは source='submit' タグ付き"""
@@ -659,7 +659,7 @@ class TestUserPromptExpansionDedup:
     def test_expansion_records_source_field(self, tmp_path):
         """expansion 由来のレコードは source='expansion' タグ付き"""
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
         events = read_events(usage_file)
         assert events[0].get("source") == "expansion"
 
@@ -681,23 +681,23 @@ class TestUserPromptExpansionDedup:
     def test_submit_then_expansion_records_only_once(self, tmp_path):
         """Issue #140: submit が先に発火する順序でも 1 件のみ"""
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._submit("/insights"), usage_file)
-        run_script(self._expansion("insights"), usage_file)
-        assert [e["skill"] for e in read_events(usage_file)] == ["/insights"]
+        run_script(self._submit("/patch-release"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
+        assert [e["skill"] for e in read_events(usage_file)] == ["/patch-release"]
 
     def test_repeated_submit_expansion_pairs_count_each_invocation(self, tmp_path):
         """同じコマンドを続けて 2 回起動 → 2 件"""
         usage_file = str(tmp_path / "usage.jsonl")
         for _ in range(2):
-            run_script(self._submit("/insights"), usage_file)
-            run_script(self._expansion("insights"), usage_file)
+            run_script(self._submit("/patch-release"), usage_file)
+            run_script(self._expansion("patch-release"), usage_file)
         assert len(read_events(usage_file)) == 2
 
     def test_two_consecutive_expansions_without_submit_both_recorded(self, tmp_path):
         """expansion だけの経路では連打も両方記録される"""
         usage_file = str(tmp_path / "usage.jsonl")
-        run_script(self._expansion("insights"), usage_file)
-        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
         assert len(read_events(usage_file)) == 2
 
     def test_expansion_outside_window_of_old_submit_is_recorded(self, tmp_path):
@@ -705,7 +705,7 @@ class TestUserPromptExpansionDedup:
         usage_file = str(tmp_path / "usage.jsonl")
         old_event = {
             "event_type": "user_slash_command",
-            "skill": "/insights",
+            "skill": "/patch-release",
             "args": "",
             "source": "submit",
             "project": "chirper",
@@ -713,7 +713,7 @@ class TestUserPromptExpansionDedup:
             "timestamp": "2020-01-01T00:00:00+00:00",
         }
         Path(usage_file).write_text(json.dumps(old_event) + "\n", encoding="utf-8")
-        run_script(self._expansion("insights"), usage_file)
+        run_script(self._expansion("patch-release"), usage_file)
         assert len(read_events(usage_file)) == 2
 
     def test_simultaneous_hooks_record_only_once(self, tmp_path, monkeypatch):
@@ -736,8 +736,8 @@ class TestUserPromptExpansionDedup:
         hooks = [
             threading.Thread(target=handler, args=(payload,))
             for handler, payload in (
-                (record_skill._handle_user_prompt_submit, self._submit("/insights")),
-                (record_skill._handle_user_prompt_expansion, self._expansion("insights")),
+                (record_skill._handle_user_prompt_submit, self._submit("/patch-release")),
+                (record_skill._handle_user_prompt_expansion, self._expansion("patch-release")),
             )
         ]
         for hook in hooks:
@@ -779,7 +779,7 @@ class TestPromptIdPairing:
     def _write_old_submit(self, usage_file: Path, trailing: str = "") -> None:
         old_event = {
             "event_type": "user_slash_command",
-            "skill": "/insights",
+            "skill": "/patch-release",
             "args": "",
             "source": "submit",
             "project": "proj",
@@ -810,7 +810,7 @@ class TestPromptIdPairing:
         """他の submit hook が遅く expansion が時間窓より後に来ても 1 件"""
         usage_file = tmp_path / "usage.jsonl"
         self._write_old_submit(usage_file)
-        run_script(self._expansion("insights"), str(usage_file))
+        run_script(self._expansion("patch-release"), str(usage_file))
         assert len(read_events(str(usage_file))) == 1
 
     def test_pairs_across_large_burst_from_other_session(self, tmp_path):
@@ -818,7 +818,7 @@ class TestPromptIdPairing:
         usage_file = tmp_path / "usage.jsonl"
         burst = (json.dumps({"event_type": "assistant_usage", "pad": "x" * 300}) + "\n") * 900
         self._write_old_submit(usage_file, trailing=burst)
-        run_script(self._expansion("insights"), str(usage_file))
+        run_script(self._expansion("patch-release"), str(usage_file))
         slash = [
             e for e in read_events(str(usage_file)) if e["event_type"] == "user_slash_command"
         ]

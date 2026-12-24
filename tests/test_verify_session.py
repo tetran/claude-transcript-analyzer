@@ -118,7 +118,7 @@ class TestHandleStop:
         """Issue #2 再現: transcript に user_slash_command 2件、usage に 0件 → アラート記録"""
         session_id = "sess-issue2"
         cwd = "/Users/foo/myapp"
-        cmd_content = "<command-name>/insights</command-name>"
+        cmd_content = "<command-name>/patch-release</command-name>"
 
         alerts = self._run(
             tmp_path, session_id, cwd,
