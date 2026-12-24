@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from analyzer.builtin_commands import BUILTIN_COMMANDS  # noqa: E402
 from analyzer.hot_append import append_derived_event, append_event  # noqa: E402
 from analyzer.slash_command import (  # noqa: E402
     COMMAND_EVENT,
@@ -25,11 +26,6 @@ from analyzer.slash_command import (  # noqa: E402
 
 _DEFAULT_PATH = Path.home() / ".claude" / "transcript-analyzer" / "usage.jsonl"
 DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
-
-BUILTIN_COMMANDS = frozenset([
-    "/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-    "/model", "/resume", "/context", "/skills", "/hooks", "/fast",
-])
 
 _COMMAND_NAME_RE = re.compile(r"<command-name>(/\S+)</command-name>")
 

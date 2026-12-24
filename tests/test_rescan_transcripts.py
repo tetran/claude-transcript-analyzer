@@ -153,13 +153,13 @@ class TestExtractEventsFromRow:
         assert events[0]["subagent_type"] == "Plan"
 
     def test_user_slash_command_from_user_row(self):
-        content = "<command-name>/insights</command-name>\n<command-message>foo</command-message>"
+        content = "<command-name>/patch-release</command-name>\n<command-message>foo</command-message>"
         row = self._make_user_row(content)
         events = rs._extract_events_from_row(row)
         assert len(events) == 1
         ev = events[0]
         assert ev["event_type"] == "user_slash_command"
-        assert ev["skill"] == "/insights"
+        assert ev["skill"] == "/patch-release"
         assert ev["args"] == ""
         assert ev["project"] == "chirper"
         assert ev["session_id"] == "sess1"
@@ -168,14 +168,6 @@ class TestExtractEventsFromRow:
         content = "<command-name>/clear</command-name>"
         row = self._make_user_row(content)
         assert rs._extract_events_from_row(row) == []
-
-    def test_all_builtin_commands_excluded(self):
-        builtins = ["/exit", "/clear", "/help", "/compact", "/mcp", "/config",
-                    "/model", "/resume", "/context", "/skills", "/hooks", "/fast"]
-        for cmd in builtins:
-            content = f"<command-name>{cmd}</command-name>"
-            row = self._make_user_row(content)
-            assert rs._extract_events_from_row(row) == [], f"{cmd} should be excluded"
 
     def test_non_skill_tool_use_is_ignored(self):
         # Bash など Skill/Task 以外は無視

@@ -66,7 +66,7 @@ __INCLUDE_STYLES__
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-rank-skill" data-help-id="hp-rank-skill">?</button>
               <span class="help-pop" id="hp-rank-skill" role="tooltip" data-place="right">
                 <span class="pop-ttl">Skill 利用ランキング</span>
-                <span class="pop-body">PostToolUse(Skill) と UserPromptExpansion / UserPromptSubmit を合算した利用回数の上位 10 件。失敗率は PostToolUseFailure(Skill) ÷ skill_tool 件数。<code>/exit</code> <code>/clear</code> <code>/help</code> などの組み込みコマンドは集計から除外。</span>
+                <span class="pop-body">PostToolUse(Skill) と UserPromptExpansion / UserPromptSubmit を合算した利用回数の上位 10 件。失敗率は PostToolUseFailure(Skill) ÷ skill_tool 件数。<code>/exit</code> <code>/clear</code> <code>/help</code> などの組み込みコマンドを slash command で起動した分は、同じ名前の自作 skill も含めて記録しない。<code>/code-review</code> など Claude Code 同梱の Skill / Workflow は記録する。</span>
               </span>
             </span>
           </div>

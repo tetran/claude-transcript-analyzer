@@ -80,7 +80,7 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 
 - `content` は **文字列**
 - スキル名は `<command-name>` と `</command-name>` の間に入る
-- Claude Code 組み込みコマンド（`/exit`, `/clear`, `/help` など）は除外する
+- Claude Code 組み込みコマンド（`/exit`, `/clear`, `/help` など）は除外する（[除外すべき組み込みコマンド](#除外すべき組み込みコマンド)）
 
 ### 2. アシスタントによる Skill ツール呼び出し（`PostToolUse(Skill)`）
 
@@ -142,13 +142,18 @@ Claude Code セッションごとに UUID 形式のファイルが1つ作られ�
 
 ## 除外すべき組み込みコマンド
 
-以下は Claude Code の組み込み slash コマンドのため、Skill としてカウントしない:
+一覧は `analyzer/builtin_commands.py` の `BUILTIN_COMMANDS` だけに置く。hook の記録（`record_skill.py`）、件数の照合（`verify_session.py`）、rescan が同じものを使う。出典は公式の [Commands](https://code.claude.com/docs/en/commands) と、別名を説明する個別ページ（URL は同ファイルの docstring）。
 
-```
-/exit  /clear  /help  /compact
-/mcp   /config /model
-/resume /context /skills /hooks /fast
-```
+対象は slash command としての起動だけ。`/init` や `/security-review` は `Skill` ツールからも起動でき、その場合は `skill_tool` として数える。
+
+| 公式一覧での種類 | 扱い |
+|---|---|
+| 印の無いコマンドとその別名（`/login`, `/cost` など） | 数えない |
+| 削除済みのコマンド（`/vim` など） | 数えない。古い版では打てるため |
+| **Skill** / **Workflow** の印があるコマンドとその別名（`/code-review`, `/review`, `/deep-research` など） | 数える |
+| 印は無いが、説明文から同梱 Skill と分かるもの（`/plugin-authoring`, `/ship:review`, `/ultrareview`） | 数える |
+
+> **既知の制約**: 組み込みと同じ名前のユーザー定義 skill / command（例: `.claude/skills/usage/`）は、ユーザーが `/usage` と打って起動しても数えない。削除済みのコマンド（`/pr-comments` など）と同じ名前も含む。現行版では組み込みと衝突しないが、古い版と区別できないため。`UserPromptExpansion` の `command_source` では区別できる（v2.1.358 で組み込みは `builtin`、project の skill は `projectSettings`）が、`UserPromptSubmit` の payload と transcript のコマンドの行には区別が無く、hook だけが記録すると照合と rescan がずれる。`Skill` ツールからの起動と、`/plugin:usage` のように plugin 名の付く起動は数える。
 
 ---
 
