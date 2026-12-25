@@ -132,21 +132,15 @@ def test_required_new_labels_present():
 
         # KPI tile s: 日本語化 (❸, §2.5)。
         # ※ k: の「カードタイトル」は user follow-up により全英語維持。
-        # required 側にも total events / projects / resume rate / permission gate
+        # required 側にも total events / projects / resume rate
         # を pin することはしない (Claude-spec 以外も英語形に統一)。
         "s: '種類'",
         "s: 'ディレクトリ単位'",
-
-        # KPI helpTtl 翻訳 (Q2)
-        "helpTtl: '承認待ち'",
 
         # `<th>` 日本語化 (❻, v5 反映: Compact 維持)
         '<th class="num">件数</th>',
         '<th class="num">サンプル数</th>',
         '<th class="num">平均</th>',
-        '<th class="num">プロンプト数</th>',
-        '<th class="num">呼び出し回数</th>',
-        '<th class="num">比率</th>',
         "<th>プロジェクト</th>",
         "<th>起動モード</th>",
         '<th class="num">👤 ユーザー</th>',
@@ -189,7 +183,6 @@ def test_invariant_keys_unchanged():
         'data-page-link="overview"',
         'data-tip="rank"', 'data-tip="cooc"', 'data-tip="projskill"',
         'data-tip="percentile"', 'data-tip="trend"',
-        'data-tip="perm-skill"', 'data-tip="perm-subagent"',
         'data-tip="histogram"', 'data-tip="worst-session"',
         'data-tip="inv"', 'data-tip="life"', 'data-tip="hib"',
         "'dual'", "'llm-only'", "'user-only'",  # MODE_LABEL / MODE_TIP key (Issue #94 で整合化)
@@ -199,7 +192,7 @@ def test_invariant_keys_unchanged():
         # を構造の不変条件として pin する。20_load_and_render.js / 25_live_diff.js の双方に出現。
         "id: 'kpi-total'", "id: 'kpi-skills'", "id: 'kpi-subs'",
         "id: 'kpi-projs'", "id: 'kpi-sess'", "id: 'kpi-resume'",
-        "id: 'kpi-compact'", "id: 'kpi-perm'",
+        "id: 'kpi-compact'",
         # static DOM id (shell.html 側に literal 存在)
         'id="dataTooltip"', 'id="liveToast"', 'id="connStatus"',
     ]
@@ -328,13 +321,9 @@ def test_session_kpi_help_matches_unique_session_count():
     for claim in ("同じ <code>session_id</code> は 1 件", "1 回以上 Resume された session の割合"):
         assert claim in template, claim
 
-
-def test_permission_help_says_quickly_answered_prompts_are_not_counted():
-    """Issue #165: permission_prompt は約 6 秒待たせた承認依頼にだけ届く。総数と読める説明にしない。"""
+def test_permission_prompts_are_not_shown():
+    """Issue #169: 承認待ちの件数は総数にならず、帰属も推測なので表示しない。"""
     template = _load()
-    start = template.index("id: 'kpi-perm'")
-    tile = template[start:template.index("},\n", start)]
-    assert "<code>permission_prompt</code>" in tile
-    assert "約 6 秒" in tile
-    assert "すぐ答えた承認依頼は数えない" in tile
-    assert "の発生回数" not in tile
+    for removed in ("承認待ち", "permission gate", "kpi-perm", "perm-skill", "perm-subagent",
+                    "perm-table", "permission_prompt"):
+        assert removed not in template, removed

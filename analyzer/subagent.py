@@ -73,13 +73,6 @@ class _AgentRun(NamedTuple):
             return reported
         return (_epoch(self.stop) - self.begin) * 1000 if self.stop else None
 
-    def interval(self) -> tuple[float, float]:
-        duration_s = (self.duration_ms() or 0.0) / 1000
-        if _reported_duration(self.start) is not None:
-            end = _epoch(self.start)  # 同期実行の PostToolUse は完了時に届く
-            return (end - duration_s, end)
-        return (self.begin, self.begin + duration_s)
-
 
 def _reported_duration(start: dict | None) -> float | None:
     """同期実行の `subagent_start` が持つ実行時間。非同期起動は None。"""
@@ -197,37 +190,6 @@ def _runs_by_invocation(invocations: list[dict], stops: list[dict]) -> dict[int,
     return {index_by_event[id(run.lifecycle or run.start)]: run for run in runs}
 
 
-def subagent_invocation_interval(ev: dict) -> tuple[float, float]:
-    """subagent invocation の代表 event から `(start_epoch, end_epoch)` を返す。
-
-    permission attribution (Issue #61 / A2) で、permission notification が
-    invocation の execution interval にカブっていたかを判定するための helper。
-    `usage_invocation_events()` は両 hook 発火 invocation で `subagent_start` を
-    代表に選ぶため、通常は ev.timestamp が **終了時刻** → `[end - duration, end]`
-    を返す。`event_type == "subagent_lifecycle_start"` (lifecycle-only invocation)
-    のみ例外分岐: ev.timestamp が **開始時刻** → `[start, start + duration]` を返す。
-    `duration_ms` 不在 / 不正 timestamp の場合は `start == end` (point interval)
-    に倒し、caller 側で interval-cover 判定の "broken candidate" にしない。
-
-    後続で `reports/summary.py` 等が permission breakdown を必要としたら、
-    同じ helper をそのまま import して共有する (#60 2-Q1 教訓踏襲: subagent
-    invocation の interval 解釈は `subagent_metrics.py` に閉じる)。
-    """
-    ts = _parse_ts(ev.get("timestamp", ""))
-    if ts is None:
-        return (0.0, 0.0)
-    base = ts.timestamp()
-    duration_ms = ev.get("duration_ms")
-    if not isinstance(duration_ms, (int, float)) or duration_ms <= 0:
-        return (base, base)
-    duration_s = float(duration_ms) / 1000.0
-    if ev.get("event_type") == "subagent_lifecycle_start":
-        # lifecycle-only invocation: timestamp = 開始時刻
-        return (base, base + duration_s)
-    # subagent_start (PostToolUse 由来): timestamp = 終了時刻
-    return (base - duration_s, base)
-
-
 def usage_invocation_events(events: list[dict]) -> list[dict]:
     """各 subagent invocation の代表イベントを 1 件ずつ返す。
 
@@ -244,47 +206,6 @@ def usage_invocation_events(events: list[dict]) -> list[dict]:
         for _, _, invocations, _ in _iter_buckets(events)
         for inv in invocations
     ]
-
-
-def usage_invocation_intervals(events: list[dict]) -> list[tuple[float, float, dict]]:
-    """各 subagent invocation の `(start_epoch, end_epoch, rep_ev)` を返す。
-
-    `usage_invocation_events()` と同じ invocation 同定 + 代表イベント選択を行いつつ、
-    `aggregate_subagent_metrics` と同じ start↔stop pairing 結果を使う。subagent_id を持つ
-    invocation は開始から stop まで、持たない旧 event は **paired stop の duration_ms を
-    fallback** に組み込んだ区間になる。
-
-    permission attribution (Issue #61 / A2) で execution-window cover 判定を行う
-    ときに、lifecycle-only invocation (`record_subagent.py:_handle_subagent_start` は
-    `duration_ms` を書き出さない) でも stop event の `duration_ms` を使って
-    interval の長さを復元するための専用 helper。`subagent_invocation_interval(ev)`
-    単体だと rep event に duration が無い lifecycle-only invocation が point
-    interval (start==end) に縮退して長時間 invocation 中の permission を
-    取りこぼすため。
-
-    返り値: `[(start_epoch, end_epoch, rep_ev), ...]`。timestamp parse 失敗の
-    invocation は (0.0, 0.0, rep_ev) で出すので caller 側で除外する。
-    """
-    result: list[tuple[float, float, dict]] = []
-    for _, _, invocations, stops_sorted in _iter_buckets(events):
-        runs = _runs_by_invocation(invocations, stops_sorted)
-        pairs = _pair_invocations_with_stops(invocations, stops_sorted)
-        for i, (inv, stop) in enumerate(pairs):
-            rep = inv.get("start") or inv["lifecycle"]
-            if i in runs:
-                result.append((*runs[i].interval(), rep))
-                continue
-            # rep に duration_ms が無いとき paired stop の duration_ms を fallback。
-            # これで lifecycle-only invocation も interval 長さを保てる。
-            duration_ms = rep.get("duration_ms")
-            if not isinstance(duration_ms, (int, float)) or duration_ms <= 0:
-                if stop is not None:
-                    stop_d = stop.get("duration_ms")
-                    if isinstance(stop_d, (int, float)) and stop_d > 0:
-                        rep = {**rep, "duration_ms": stop_d}
-            start_epoch, end_epoch = subagent_invocation_interval(rep)
-            result.append((start_epoch, end_epoch, rep))
-    return result
 
 
 def _bucket_events(events: list[dict]) -> tuple[dict, dict, dict]:

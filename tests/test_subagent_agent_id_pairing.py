@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import analyzer.subagent as subagent
-from dashboard.aggregate import _filter_events_by_period, aggregate_permission_breakdowns
+from dashboard.aggregate import _filter_events_by_period
 from dashboard.api import build_dashboard_data
 from reports.summary import aggregate_subagent_stats
 
@@ -219,7 +219,6 @@ def test_every_consumer_reports_the_same_count(name):
     events, count = _SCENARIOS[name], _EXPECTED_COUNTS[name]
     assert subagent.aggregate_subagent_metrics(events)["Explore"]["count"] == count
     assert len(subagent.usage_invocation_events(events)) == count
-    assert len(subagent.usage_invocation_intervals(events)) == count
     assert sum(w["count"] for w in subagent.aggregate_subagent_failure_trend(events)) == count
     assert subagent.session_subagent_counts(events) == {"s": count}
     assert aggregate_subagent_stats(events)["Explore"]["count"] == count
@@ -237,34 +236,6 @@ def test_parallel_launches_keep_both_durations():
     m = subagent.aggregate_subagent_metrics(_SCENARIOS["parallel"])["Explore"]
     assert m["sample_count"] == 2
     assert m["avg_duration_ms"] == pytest.approx((70_000 + 49_990) / 2)
-
-
-class TestInterval:
-    def _permission(self, seconds):
-        return {"event_type": "notification", "notification_type": "permission_prompt",
-                "session_id": "s", "project": "p", "timestamp": _at(seconds)}
-
-    def _spans(self, events):
-        base = _BASE.timestamp()
-        return sorted((round(s - base, 3), round(e - base, 3))
-                      for s, e, _ in subagent.usage_invocation_intervals(events))
-
-    def test_background_run_spans_until_stop(self):
-        assert self._spans(_SCENARIOS["background"]) == [(0, 220)]
-
-    def test_foreground_run_ends_at_post_tool_use(self):
-        assert self._spans([_completed(60, "a", 59_500)]) == [(0.5, 60)]
-
-    def test_unfinished_run_is_a_point(self):
-        assert self._spans([_launched(5, "a")]) == [(5, 5)]
-
-    def test_permission_during_background_run_is_attributed(self):
-        events = _SCENARIOS["background"] + [self._permission(100)]
-        assert [r["subagent_type"] for r in aggregate_permission_breakdowns(events)["subagent"]] == ["Explore"]
-
-    def test_permission_long_after_resume_gap_is_not_attributed(self):
-        events = _SCENARIOS["resumed"] + [self._permission(500)]
-        assert aggregate_permission_breakdowns(events)["subagent"] == []
 
 
 def test_period_filter_keeps_a_run_that_crosses_the_cutoff():

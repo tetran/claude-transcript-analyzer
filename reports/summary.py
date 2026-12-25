@@ -17,10 +17,6 @@ DATA_FILE = Path(os.environ.get("USAGE_JSONL", str(_DEFAULT_PATH)))
 
 _COST_DISCLAIMER = "※ 実測 token × 価格表掛け算による参考値。価格改定で過去値も動きます。"
 
-# 公式仕様の値は `permission_prompt`。`permission` は公式仕様に無いが、
-# 過去の記録と archive に残っていれば数えられるよう外さない (Issue #165)。
-_PERMISSION_NOTIFICATION_TYPES = frozenset({"permission", "permission_prompt"})
-
 
 def _read_hot_events() -> list[dict]:
     """usage.jsonl を 1 行 1 event でロード。parse 失敗行は silent skip。"""
@@ -103,18 +99,9 @@ def aggregate_subagent_stats(events: list[dict]) -> dict[str, dict]:
 
 
 def aggregate_session_stats(events: list[dict]) -> dict:
-    compact_count = 0
-    permission_prompt_count = 0
-    for ev in events:
-        et = ev.get("event_type")
-        if et == "compact_start":
-            compact_count += 1
-        elif et == "notification" and ev.get("notification_type") in _PERMISSION_NOTIFICATION_TYPES:
-            permission_prompt_count += 1
     return {
         **count_sessions(events),
-        "compact_count": compact_count,
-        "permission_prompt_count": permission_prompt_count,
+        "compact_count": sum(1 for ev in events if ev.get("event_type") == "compact_start"),
     }
 
 
@@ -139,7 +126,6 @@ def print_report(events: list[dict], *, include_cost: bool = False) -> None:
         rate_pct = session_stats["resume_rate"] * 100
         print(f"  Resume rate:          {session_stats['resume_count']} ({rate_pct:.0f}%)")
     print(f"  Compact events:       {session_stats['compact_count']}")
-    print(f"  Permission prompts:   {session_stats['permission_prompt_count']}")
     print()
 
     print("=== Skills (skill_tool + user_slash_command) ===")

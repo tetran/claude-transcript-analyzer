@@ -418,7 +418,6 @@ class TestBuildLiveSnapshotNode(unittest.TestCase):
                 "total_sessions": 7,
                 "resume_rate": 0.5,
                 "compact_count": 4,
-                "permission_prompt_count": 2,
             },
             "hourly_heatmap": {"buckets": [
                 {"hour_utc": "2026-04-29T00:00:00+00:00", "count": 8},
@@ -434,7 +433,6 @@ class TestBuildLiveSnapshotNode(unittest.TestCase):
             "  kpiProjs: s.kpi['kpi-projs'],\n"
             "  kpiSess: s.kpi['kpi-sess'],\n"
             "  kpiCompact: s.kpi['kpi-compact'],\n"
-            "  kpiPerm: s.kpi['kpi-perm'],\n"
             "  ledeEvents: s.lede.ledeEvents,\n"
             "  ledeProjects: s.lede.ledeProjects,\n"
             "}));\n"
@@ -445,7 +443,6 @@ class TestBuildLiveSnapshotNode(unittest.TestCase):
         self.assertEqual(out["kpiProjs"], 1)
         self.assertEqual(out["kpiSess"], 7)
         self.assertEqual(out["kpiCompact"], 4)
-        self.assertEqual(out["kpiPerm"], 2)
         self.assertEqual(out["ledeEvents"], 100)
         self.assertEqual(out["ledeProjects"], 1)
 
@@ -722,7 +719,7 @@ class TestFormatToastSummaryNode(unittest.TestCase):
     def test_caps_at_four_segments(self):
         """5 種以上の delta があっても先頭 4 セグメントに切る (省略 ... を付けない)。
 
-        順序固定: events → skills → subagent → sessions → projects → compact → permission
+        順序固定: events → skills → subagent → sessions → projects → compact
         priority 順から先頭 4 が残る。
         """
         out = _node_eval(
@@ -731,14 +728,14 @@ class TestFormatToastSummaryNode(unittest.TestCase):
             "  skill_ranking: [],\n"
             "  subagent_ranking: [],\n"
             "  project_breakdown: [],\n"
-            "  session_stats: {total_sessions: 0, compact_count: 0, permission_prompt_count: 0},\n"
+            "  session_stats: {total_sessions: 0, compact_count: 0},\n"
             "});\n"
             "const next = buildLiveSnapshot({\n"
             "  total_events: 10,\n"
             "  skill_ranking: [{name:'a', count:1}],\n"
             "  subagent_ranking: [{name:'x', count:1}],\n"
             "  project_breakdown: [{project:'p1', count:1}],\n"
-            "  session_stats: {total_sessions: 2, compact_count: 1, permission_prompt_count: 1},\n"
+            "  session_stats: {total_sessions: 2, compact_count: 1},\n"
             "});\n"
             "const d = diffLiveSnapshot(prev, next);\n"
             "process.stdout.write(JSON.stringify(formatToastSummary(d)));\n"
@@ -751,10 +748,9 @@ class TestFormatToastSummaryNode(unittest.TestCase):
         self.assertIn("skill", segments[1])
         self.assertIn("subagent", segments[2])
         self.assertIn("session", segments[3])
-        # cap 後ろの projects / compact / permission は出ない
+        # cap 後ろの projects / compact は出ない
         self.assertNotIn("project", out)
         self.assertNotIn("compaction", out)
-        self.assertNotIn("permission", out)
         # 省略 "..." を付けない
         self.assertNotIn("...", out)
 
@@ -1079,7 +1075,7 @@ class TestStaticExportNoLiveBehavior:
         body = _read(_LOAD_RENDER_JS)
         # kpis array の各 entry に id: 'kpi-...' があること
         for kpi_id in ("kpi-total", "kpi-skills", "kpi-subs", "kpi-projs",
-                       "kpi-sess", "kpi-resume", "kpi-compact", "kpi-perm"):
+                       "kpi-sess", "kpi-resume", "kpi-compact"):
             assert f"'{kpi_id}'" in body, \
                 f"20_load_and_render.js の kpis array に '{kpi_id}' が無い"
         # kpiRow.innerHTML 直前 / 内部の map() で kpi tile div に

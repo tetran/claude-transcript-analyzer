@@ -12,7 +12,7 @@ Claude Code の Hooks 機能を使い、以下のイベントを `~/.claude/tran
 | `subagent_start` / `subagent_stop` | Task ツール経由の Subagent 呼び出し（所要時間付き） |
 | `session_start` / `session_end` | Claude Code セッション境界 |
 | `compact_start` | コンテキスト自動圧縮（PreCompact）の発火 |
-| `notification` (permission) | 許可ダイアログの発生 |
+| `notification` | 承認待ちや入力待ちの通知（件数は表示しない） |
 
 直近 180 日分は hot tier (`usage.jsonl`)、それ以前は月次で `archive/YYYY-MM.jsonl.gz` に gzip 圧縮アーカイブされる（`scripts/archive_usage.py` がべき等に自動実行）。
 
@@ -59,7 +59,6 @@ Total events: 1346
   Total sessions:       871
   Resume rate:          0 (0%)
   Compact events:       103
-  Permission prompts:   178
 
 === Skills (skill_tool + user_slash_command) ===
    110  fail=  6 (5%)  frontend-design
@@ -112,7 +111,7 @@ cat ~/.claude/transcript-analyzer/server.json
 
 #### Overview — 全体俯瞰
 
-8 個の KPI カード (events / skills / subagents / projects / sessions / resume rate / compact / permission) +
+7 個の KPI カード (events / skills / subagents / projects / sessions / resume rate / compact) +
 スキル / Subagent 利用ランキング + 日別利用件数の推移 + プロジェクト分布 + モデル分布（fable / opus / sonnet / haiku のメッセージ数・コスト内訳）。
 右上の期間トグル (7d / 30d / 90d / 全期間) で集計レンジを切り替えられる。
 
@@ -128,8 +127,7 @@ cat ~/.claude/transcript-analyzer/server.json
 #### Quality — 実行品質と摩擦シグナル
 
 Subagent の所要時間 percentile (p50 / p90 / p99) + 起動失敗率の週次トレンド +
-permission prompt の skill / subagent 別ランキング + Compact 発生密度ヒストグラム。
-`settings.json` の allowlist 整理 / タスク粒度の見直しのヒントとして使える。
+Compact 発生密度ヒストグラム。タスク粒度の見直しのヒントとして使える。
 
 ![Quality tab](docs/assets/screenshots/03-quality.png)
 

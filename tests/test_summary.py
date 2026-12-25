@@ -200,21 +200,16 @@ class TestAggregateSessionStats:
         assert s["total_sessions"] == 0
         assert s["resume_rate"] == 0.0
         assert s["compact_count"] == 0
-        assert s["permission_prompt_count"] == 0
+        assert set(s) == {"total_sessions", "resume_count", "resume_rate", "compact_count"}
 
-    def test_session_stats_permission_prompt_accepts_short_form(self, tmp_path):
-        """公式 hooks 仕様の短縮形 'permission' も permission_prompt と同じくカウント対象"""
+    def test_report_does_not_show_permission_prompts(self, tmp_path, capsys):
         usage_file = tmp_path / "usage.jsonl"
-        sample_events = [
-            {"event_type": "notification", "notification_type": "permission", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:00:00+00:00"},
-            {"event_type": "notification", "notification_type": "permission_prompt", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:01:00+00:00"},
-            {"event_type": "notification", "notification_type": "idle", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:02:00+00:00"},
-        ]
-        write_events(usage_file, sample_events)
+        write_events(usage_file, [
+            {"event_type": "notification", "notification_type": "permission_prompt", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:00:00+00:00"},
+        ])
         mod = load_summary_module(usage_file)
-        events = mod.load_events()
-        s = mod.aggregate_session_stats(events)
-        assert s["permission_prompt_count"] == 2
+        mod.print_report(mod.load_events())
+        assert "ermission" not in capsys.readouterr().out
 
 
 class TestAggregateSubagentStats:

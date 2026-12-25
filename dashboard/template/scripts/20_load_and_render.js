@@ -58,15 +58,11 @@
       helpTtl: 'Resume 率', helpBody: '集計期間内に 1 回以上 Resume された session の割合（SessionStart hook の <code>source="resume"</code>）。同じ session を何度 Resume しても 1 件と数える。分母は sessions の件数。' },
     { id: 'kpi-compact', k: 'compactions', v: ss.compact_count || 0, sm: true, cls: 'c-mute',
       helpTtl: 'Compact 数', helpBody: 'コンテキスト自動圧縮（PreCompact hook）の発生回数。auto / manual の両方を合算。' },
-    { id: 'kpi-perm', k: 'permission gate', v: ss.permission_prompt_count || 0, sm: true,
-      cls: (ss.permission_prompt_count||0) > 5 ? 'warn' : 'c-mute',
-      warn: (ss.permission_prompt_count||0) > 5,
-      helpTtl: '承認待ち', helpBody: '承認を待っている通知（Notification hook の type=<code>permission_prompt</code>。<code>permission</code> も同じに数える）の件数。通知は約 6 秒答えないと届くので、すぐ答えた承認依頼は数えない。多いと作業中の中断が増えていることを示す。' },
   ];
 
   document.getElementById('kpiRow').innerHTML = kpis.map(g => {
     const popId = 'hp-' + g.id;
-    return '<div class="kpi ' + g.cls + (g.warn?' warn':'') + '" id="' + g.id + '">' +
+    return '<div class="kpi ' + g.cls + '" id="' + g.id + '">' +
       '<div class="k-row">' +
         '<span class="k">' + esc(g.k) + '</span>' +
         '<span class="help-host">' +
@@ -268,9 +264,6 @@
   // ---- subagent failure weekly trend (Issue #60 / B3) ----
   renderSubagentFailureTrend(data.subagent_failure_trend);
 
-  // ---- A2 permission breakdowns (Issue #61) ----
-  renderPermissionSkillBreakdown(data.permission_prompt_skill_breakdown);
-  renderPermissionSubagentBreakdown(data.permission_prompt_subagent_breakdown);
   // ---- A3 compact density (Issue #61) ----
   renderCompactDensity(data.compact_density);
 

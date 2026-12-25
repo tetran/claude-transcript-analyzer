@@ -325,8 +325,7 @@ transcript では同じ内容が `toolUseResult` に入る。
 |-----------|----|------|
 | `notification_type` | string | `permission_prompt` / `idle_prompt` / `auth_success` 等。全種類は [公式の表](https://code.claude.com/docs/en/hooks#notification) を参照 |
 
-> 集計側 (`dashboard/server.py` / `reports/summary.py`) は `permission_prompt` を
-> permission_prompt_count に加算する。`permission` は公式仕様に無いが、過去の記録のために同じに数える。
+> 件数は dashboard / summary に出さない。period 内の活動の有無 (`session_stats`) の判定には使う。
 >
 > `permission_prompt` は、承認依頼に約 6 秒答えないと発火する。すぐ答えた依頼は記録に残らない。
 
@@ -352,8 +351,8 @@ archive は **immutable** (一度書いた内容は追記される際に新フ�
 古い archive を読めるよう、以下の規約を守る:
 
 - ✅ **新フィールド追加 OK** — reader は `dict.get(key, default)` で欠損吸収する
-- ✅ **値域追加 OK** — 例: `notification_type` の `permission` ↔ `permission_prompt`
-  の同一視吸収パターン (`_PERMISSION_NOTIFICATION_TYPES`) を継続
+- ✅ **値域追加 OK** — 例: `notification_type` に新しい種類が増える。
+  同じ意味の新旧の値を集計するときは、reader 側で両方を受け付ける
 - ❌ **フィールド rename / 削除は archive 互換性を壊す** — どうしても必要なら
   旧名も permanent に reader 側でケアする (新旧両方を読み続ける)
 - ❌ **同名フィールドの意味変更は archive 互換性を壊す** — 同上

@@ -39,7 +39,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 788a4faa8a56: Issue #151 hp-cost の単価が変わる条件
 # - 4520a012dc36: Issue #132 Subagent 起動失敗率への改名
 # - 489d59389246: v0.8.5 release / footer bump
-EXPECTED_TEMPLATE_SHA256 = "fce8b9018f18bf67971c574102ab0b05b5edde1a67b5685f17b69fbf6c80d63d"
+# - a469ac8f0e64: Issue #169 承認待ちの KPI と 2 パネルの削除
+EXPECTED_TEMPLATE_SHA256 = "a469ac8f0e644bd3eb55abd0488d2297b7598f35df98fac8d85d91e1bd2d5f55"
 
 
 def _load_dashboard_module(tmp_path: Path):
