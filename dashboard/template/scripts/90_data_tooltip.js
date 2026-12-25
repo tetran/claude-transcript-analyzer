@@ -137,22 +137,6 @@
               '<span class="val">' + Math.round(rate * 100) + '% (' + fc + '/' + c + ')</span>'
       };
     }
-    if (kind === 'perm-skill' || kind === 'perm-subagent') {
-      // permission breakdown row (Issue #61 / A2)
-      const name = el.getAttribute('data-name') || '';
-      const c = el.getAttribute('data-c') || '0';
-      const inv = el.getAttribute('data-inv') || '0';
-      const rate = parseFloat(el.getAttribute('data-rate') || '0');
-      return {
-        kind,
-        html: '<span class="ttl">' + esc(name) + '</span>' +
-              '<span class="lbl">prompts</span><span class="val">' + fmtN(c) + '</span>' +
-              '<span class="sep">·</span>' +
-              '<span class="lbl">invocations</span><span class="val">' + fmtN(inv) + '</span>' +
-              '<span class="sep">·</span>' +
-              '<span class="lbl">rate</span><span class="val">' + Math.round(rate * 100) + '%</span>'
-      };
-    }
     if (kind === 'histogram') {
       // compact density histogram bar (Issue #61 / A3)
       const bucket = el.getAttribute('data-bucket') || '';

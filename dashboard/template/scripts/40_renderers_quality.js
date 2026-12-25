@@ -162,66 +162,6 @@
   }
 
   // ============================================================
-  //  Permission breakdowns (Issue #61 / A2) — skill / subagent
-  //  page-scoped early-out で Quality 非表示中は skip。
-  // ============================================================
-  function renderPermissionSkillBreakdown(items) {
-    if (document.body.dataset.activePage !== 'quality') return;
-    const tbody = document.querySelector('#quality-perm-skill tbody');
-    const sub = document.getElementById('quality-perm-skill-sub');
-    if (!tbody) return;
-    const list = Array.isArray(items) ? items : [];
-    if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4" class="empty">no data</td></tr>';
-    } else {
-      tbody.innerHTML = list.map(it => {
-        const c = it.prompt_count || 0;
-        const inv = it.invocation_count || 0;
-        const rate = it.permission_rate || 0;
-        const rateClass = rate >= 0.5 ? 'num rate-warn' : 'num';
-        const al = it.skill + ': ' + c + ' prompts / ' + inv + ' 呼び出し (' + Math.round(rate * 100) + '%)';
-        return '<tr data-tip="perm-skill" data-name="' + esc(it.skill) +
-          '" data-c="' + c + '" data-inv="' + inv + '" data-rate="' + rate +
-          '" tabindex="0" role="row" aria-label="' + esc(al) + '">' +
-          '<td class="name">' + esc(it.skill) + '</td>' +
-          '<td class="num">' + fmtN(c) + '</td>' +
-          '<td class="num dim">' + fmtN(inv) + '</td>' +
-          '<td class="' + rateClass + '">' + Math.round(rate * 100) + '%</td>' +
-          '</tr>';
-      }).join('');
-    }
-    if (sub) sub.textContent = list.length + ' skill(s)';
-  }
-
-  function renderPermissionSubagentBreakdown(items) {
-    if (document.body.dataset.activePage !== 'quality') return;
-    const tbody = document.querySelector('#quality-perm-subagent tbody');
-    const sub = document.getElementById('quality-perm-subagent-sub');
-    if (!tbody) return;
-    const list = Array.isArray(items) ? items : [];
-    if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4" class="empty">no data</td></tr>';
-    } else {
-      tbody.innerHTML = list.map(it => {
-        const c = it.prompt_count || 0;
-        const inv = it.invocation_count || 0;
-        const rate = it.permission_rate || 0;
-        const rateClass = rate >= 0.5 ? 'num rate-warn' : 'num';
-        const al = it.subagent_type + ': ' + c + ' prompts / ' + inv + ' 呼び出し (' + Math.round(rate * 100) + '%)';
-        return '<tr data-tip="perm-subagent" data-name="' + esc(it.subagent_type) +
-          '" data-c="' + c + '" data-inv="' + inv + '" data-rate="' + rate +
-          '" tabindex="0" role="row" aria-label="' + esc(al) + '">' +
-          '<td class="name">' + esc(it.subagent_type) + '</td>' +
-          '<td class="num">' + fmtN(c) + '</td>' +
-          '<td class="num dim">' + fmtN(inv) + '</td>' +
-          '<td class="' + rateClass + '">' + Math.round(rate * 100) + '%</td>' +
-          '</tr>';
-      }).join('');
-    }
-    if (sub) sub.textContent = list.length + ' subagent type(s)';
-  }
-
-  // ============================================================
   //  Compact density (Issue #61 / A3) — histogram + worst sessions
   // ============================================================
   function renderCompactDensity(payload) {

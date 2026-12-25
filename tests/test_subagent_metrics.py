@@ -110,3 +110,12 @@ class TestEmptySubagentTypeStillExcluded:
         ]
         m = subagent_metrics.aggregate_subagent_metrics(events)
         assert m == {}, "type='' は構造的に除外されている (主流 invocation を生まない)"
+
+def test_both_hooks_invocation_is_represented_by_subagent_start():
+    events = [
+        _start("Explore", "s", "2026-01-01T00:01:00+00:00", duration_ms=60_000),
+        {"event_type": "subagent_lifecycle_start", "subagent_type": "Explore", "project": "p",
+         "session_id": "s", "timestamp": "2026-01-01T00:00:59.500+00:00"},
+    ]
+    representatives = subagent_metrics.usage_invocation_events(events)
+    assert [ev["event_type"] for ev in representatives] == ["subagent_start"]
