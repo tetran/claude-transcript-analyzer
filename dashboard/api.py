@@ -17,7 +17,6 @@ from dashboard.aggregate import (
     aggregate_compact_density,
     aggregate_daily,
     aggregate_hourly_heatmap,
-    aggregate_permission_breakdowns,
     aggregate_project_skill_matrix,
     aggregate_projects,
     aggregate_session_stats,
@@ -42,7 +41,7 @@ def build_dashboard_data(
 
     period: "7d" / "30d" / "90d" / "all" (それ以外は "all" 相当)。
       Overview / Patterns / KPI counter / session_stats の 12 field は period 適用後の events で集計する。
-      Quality / Surface の 7 field は **常に全期間** で集計する (period 不変)。
+      Quality / Surface の 5 field は **常に全期間** で集計する (period 不変)。
     now: test 注入用。指定時は last_updated もこの値で override する (drift guard test 用途)。
     """
     # period 適用 view と未 filter view の二経路で aggregator に渡す。
@@ -63,9 +62,6 @@ def build_dashboard_data(
         _now_ref - timedelta(days=_period_days) if _period_days is not None else None
     )
     period_events_usage = _filter_usage_events(period_events_raw, period_cutoff=_period_cutoff)
-
-    # Quality / Surface 系は常に全期間。permission_breakdowns は raw events に適用。
-    permission_breakdowns = aggregate_permission_breakdowns(events)
 
     # Issue #81 — Overview KPI 上段の "unique kinds" カウンタは TOP_N=10 cap を効かせない全件カウント。
     # ranking 配列 (`*_ranking` / `project_breakdown`) は引き続き上位 10 件 cap (UI 表示用)。
@@ -101,8 +97,6 @@ def build_dashboard_data(
         "skill_cooccurrence": aggregate_skill_cooccurrence(period_events_raw),
         "project_skill_matrix": aggregate_project_skill_matrix(period_events_raw),
         "subagent_failure_trend": aggregate_subagent_failure_trend(events),
-        "permission_prompt_skill_breakdown": permission_breakdowns["skill"],
-        "permission_prompt_subagent_breakdown": permission_breakdowns["subagent"],
         "compact_density": aggregate_compact_density(events),
         "session_stats": aggregate_session_stats(events, period_events=period_events_raw),
         "health_alerts": load_health_alerts(),

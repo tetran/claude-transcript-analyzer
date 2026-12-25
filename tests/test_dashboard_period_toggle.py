@@ -526,7 +526,7 @@ def _make_event_set_for_period_test(now: datetime) -> list[dict]:
 
 
 class TestBuildDashboardDataWithPeriod:
-    """Step 2: build_dashboard_data(period=...) — 12 field period 適用 / 7 field 不変 / period_applied echo."""
+    """Step 2: build_dashboard_data(period=...) — 12 field period 適用 / 5 field 不変 / period_applied echo."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -601,7 +601,7 @@ class TestBuildDashboardDataWithPeriod:
             assert "p2" not in projects_in_matrix
 
     def test_full_period_fields_unchanged_across_periods(self, tmp_path):
-        """全期間 7 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
+        """全期間 5 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
@@ -609,8 +609,6 @@ class TestBuildDashboardDataWithPeriod:
 
         full_period_fields = [
             "subagent_failure_trend",
-            "permission_prompt_skill_breakdown",
-            "permission_prompt_subagent_breakdown",
             "compact_density",
             # session_stats は Issue #114 で Period-applied 群へ移動
             "skill_invocation_breakdown",
@@ -1232,10 +1230,8 @@ class TestPeriodAppliedBadge:
             "skill_cooccurrence": [],
             "project_skill_matrix": {"projects": [], "skills": [], "rows": [], "covered": 0, "total": 0},
             "subagent_failure_trend": {"weeks": [], "series": []},
-            "permission_prompt_skill_breakdown": [],
-            "permission_prompt_subagent_breakdown": [],
             "compact_density": {"hist": [], "worst": []},
-            "session_stats": {"total_sessions": 1, "resume_rate": 0, "compact_count": 0, "permission_prompt_count": 0},
+            "session_stats": {"total_sessions": 1, "resume_rate": 0, "compact_count": 0},
             "health_alerts": [],
             "skill_invocation_breakdown": [],
             "skill_lifecycle": [],
@@ -1341,7 +1337,7 @@ setImmediate(() => {
 
 
 class TestPeriodDriftGuardAndStaticExport:
-    """Step 7: drift guard (period 適用 12 field と全期間 7 field の boundary) + static export 不在 pin."""
+    """Step 7: drift guard (period 適用 12 field と全期間 5 field の boundary) + static export 不在 pin."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -1508,24 +1504,6 @@ class TestSessionStatsPeriodApplied:
         assert data_7d["session_stats"]["compact_count"] == 1
         assert data_all["session_stats"]["compact_count"] == 4
 
-    def test_session_stats_permission_prompt_count_period_applied(self, tmp_path):
-        """permission_prompt_count が period 連動になる."""
-        mod = self._mod(tmp_path)
-        events = [
-            # period 内 1 件
-            {"event_type": "notification", "notification_type": "permission_prompt",
-             "session_id": "s_in", "timestamp": _ts(_FIXED_NOW, days=1)},
-            # period 外 2 件
-            {"event_type": "notification", "notification_type": "permission",
-             "session_id": "s_out1", "timestamp": _ts(_FIXED_NOW, days=8)},
-            {"event_type": "notification", "notification_type": "permission_prompt",
-             "session_id": "s_out2", "timestamp": _ts(_FIXED_NOW, days=20)},
-        ]
-        data_7d = mod.build_dashboard_data(events, period="7d", now=_FIXED_NOW)
-        data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
-        assert data_7d["session_stats"]["permission_prompt_count"] == 1
-        assert data_all["session_stats"]["permission_prompt_count"] == 3
-
     def test_session_stats_period_all_unchanged_from_pre_change(self, tmp_path):
         """period=all 経路では aggregate_session_stats(events) を直接呼んだ結果と一致する (後方互換性 pin)."""
         mod = self._mod(tmp_path)
@@ -1683,13 +1661,13 @@ class TestSessionStatsPeriodApplied:
             assert data["session_breakdown"] == []
 
     def test_kpi_help_body_period_neutral_wording_post_114(self, tmp_path):
-        """Issue #114: kpi-sess / -resume / -compact / -perm の helpBody に period 不変前提
+        """Issue #114: kpi-sess / -resume / -compact の helpBody に period 不変前提
         wording (`lifetime` / `期間不変` / `全期間`) が混入しないことを assert (= future drift catcher)."""
         js_path = Path(__file__).parent.parent / "dashboard" / "template" / "scripts" / "20_load_and_render.js"
         js = js_path.read_text(encoding="utf-8")
         forbidden = ["lifetime", "期間不変", "全期間"]
-        # 4 tile 各々の `id: 'kpi-XXX'` 行から次の `},` (KPI literal の終端) までの substring を抽出
-        for tile_id in ("kpi-sess", "kpi-resume", "kpi-compact", "kpi-perm"):
+        # 3 tile 各々の `id: 'kpi-XXX'` 行から次の `},` (KPI literal の終端) までの substring を抽出
+        for tile_id in ("kpi-sess", "kpi-resume", "kpi-compact"):
             anchor = f"id: '{tile_id}'"
             start = js.find(anchor)
             assert start != -1, f"KPI tile {tile_id} の literal 開始 anchor が見つからない"

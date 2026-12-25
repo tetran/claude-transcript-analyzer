@@ -88,7 +88,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
 
 // Notification（idle, 確認待ち等）
 // notification_type は `permission` / `permission_prompt` / `idle` / `idle_prompt` 等が観測される。
-// 集計側 (dashboard / summary) は `permission` と `permission_prompt` を同一視してカウント。
+// 件数は dashboard / summary に出さない。period 内の活動の有無 (`session_stats`) の判定には使う。
 {"event_type": "notification", "notification_type": "idle",
  "project": "chirper", "session_id": "...", "timestamp": "2026-02-28T10:45:00+00:00"}
 

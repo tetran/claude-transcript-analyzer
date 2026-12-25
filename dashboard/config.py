@@ -58,14 +58,10 @@ POLL_INTERVAL = _resolve_poll_interval()
 
 TOP_N = 10
 
-# Notification.notification_type は公式仕様で `permission`、過去実装/テストでは `permission_prompt` を観測。
-# 両方を許可ダイアログ系としてカウントする。
-_PERMISSION_NOTIFICATION_TYPES = frozenset({"permission", "permission_prompt"})
-
 # total_events / aggregate_daily / aggregate_projects はプロジェクト目的の
 # 「Skills と Subagents の使用状況」を示すメトリクスなので、usage 系イベントだけで集計する。
-# session_*, notification, instructions_loaded, compact_*, subagent_stop は session_stats /
-# health_alerts 等に分かれて表示されるため、ここで二重カウントしない。
+# session_*, compact_*, subagent_stop は session_stats などの別の集計で扱い、
+# notification と instructions_loaded は件数を表示しないため、ここでは数えない。
 _SKILL_USAGE_EVENT_TYPES = frozenset({
     "skill_tool",
     "user_slash_command",
