@@ -1,0 +1,43 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+jobs:
+  claude-review:
+    # Dependabot の PR には secrets が渡らず必ず失敗するため、対象にしない
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Load review prompt
+        id: load-prompt
+        run: |
+          {
+            echo "prompt<<EOF_CLAUDE_REVIEW"
+            cat .github/prompts/pr-review.md
+            echo "EOF_CLAUDE_REVIEW"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run Claude Code Review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            ${{ steps.load-prompt.outputs.prompt }}
+          # WebFetch は公式仕様との照合用。PR の内容に誘導されて外部へ送信しないよう、公式 docs の 2 domain に限る
+          claude_args: '--allowed-tools "Read,Grep,Glob,WebFetch(domain:code.claude.com),WebFetch(domain:platform.claude.com),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh issue view:*)"'
