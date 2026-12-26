@@ -740,6 +740,15 @@ class TestSessionsHelpPopVerbatim:
         assert 'fable は Mythos を含む' in body
         assert '&lt;synthetic&gt;' in body
 
+    def test_hp_sessions_body_explains_duration_of_resumed_session(self):
+        """「期間」の範囲と「進行中」の条件 (Issue #160)。"""
+        template = _load_template()
+        idx = template.index('id="hp-sessions"')
+        end = template.index('</span>', template.index('pop-body', idx))
+        body = template[idx:end]
+        assert '終了から再開までの時間は含まない' in body
+        assert '再開後にまだ終了していないものは「進行中」と表示する' in body
+
     def test_hp_tokens_body_matches_cache_rates(self):
         """hp-tokens の倍率 claim が価格表と一致する (Issue #139)。"""
         template = _load_template()

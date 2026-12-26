@@ -393,7 +393,7 @@ print(json.dumps(rows, ensure_ascii=False, indent=2))"
 
 - `models` は session 内 `/model` 切替もメッセージ単位で計算される (demo-app session が opus + haiku の両 key を持つ)
 - `service_tier_breakdown` は **欠損 / null を除外**、値が存在する場合のみ集計
-- `ended_at` / `duration_seconds` は `session_end` 不在で両方とも `null` (= UI 側「進行中」pill の表示条件)
+- `ended_at` / `duration_seconds` は、`session_end` が無いか、終了後に再開してまだ終了していなければ両方とも `null` (= UI 側「進行中」pill の表示条件)
 - 並び順は `started_at` 降順 (最新 session が先頭)。10:00 開始の demo-app session が、08:25 開始の gh-extensions session より先に来ている
 
 `aggregate_session_breakdown(events, period_events=...)` へ引数を2つ渡しているのは表示期間（7d/30d/90d）を跨ぐ session を適切に表示させるための工夫です: `session_start` / `session_end` は全期間のイベントから、content (= cost / token / models / service_tier / skill_count) は選択期間内のイベントから、別々に取ります。これで `session_start` が期間開始日より前にあっても、期間内に `assistant_usage` がある session は cost / token を期間内限定で合算した状態で表示されます。詳しい契約は `docs/spec/dashboard-api.md` §session_breakdown 参照。

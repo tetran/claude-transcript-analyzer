@@ -673,6 +673,81 @@ def _au(session_id, project, ts, model, in_t, out_t, cr=0, cc=0,
     return ev
 
 
+class TestResumedSessionTimes(unittest.TestCase):
+    """Issue #160: 終了後に resume した session の終了時刻と所要時間。"""
+
+    def _row(self, *boundaries):
+        """boundaries: ("start" | "end", timestamp) を記録順に並べたもの。"""
+        events = [
+            {"event_type": f"session_{kind}", "session_id": "s1", "project": "p", "timestamp": ts}
+            for kind, ts in boundaries
+        ]
+        usage = _au("s1", "p", "2026-05-01T01:05:00+00:00", "claude-sonnet-4-6", 100, 50)
+        rows = aggregate_session_breakdown(events + [usage])
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
+    def _times(self, *boundaries):
+        row = self._row(*((kind, f"2026-05-01T{hm}:00+00:00") for kind, hm in boundaries))
+        return (
+            row["started_at"][11:16],
+            row["ended_at"] and row["ended_at"][11:16],
+            row["duration_seconds"],
+        )
+
+    def test_time_between_end_and_resume_is_not_counted(self):
+        self.assertEqual(
+            self._times(("start", "01:00"), ("end", "01:10"), ("start", "05:00"), ("end", "05:30")),
+            ("01:00", "05:30", 2400.0),
+        )
+
+    def test_resumed_and_not_ended_is_active(self):
+        self.assertEqual(
+            self._times(("start", "01:00"), ("end", "01:10"), ("start", "05:00")),
+            ("01:00", None, None),
+        )
+
+    def test_repeated_start_belongs_to_the_open_interval(self):
+        self.assertEqual(
+            self._times(("start", "01:00"), ("start", "01:05"), ("end", "01:10"),
+                        ("start", "05:00"), ("start", "05:20"), ("end", "05:30")),
+            ("01:00", "05:30", 2400.0),
+        )
+
+    def test_order_is_decided_by_timestamp(self):
+        self.assertEqual(
+            self._times(("end", "05:30"), ("start", "05:00"), ("end", "01:10"), ("start", "01:00")),
+            ("01:00", "05:30", 2400.0),
+        )
+
+    def test_order_is_decided_by_instant_not_by_text(self):
+        row = self._row(("start", "2026-05-01T09:00:00+09:00"), ("end", "2026-05-01T01:00:00+00:00"))
+        self.assertEqual(row["duration_seconds"], 3600.0)
+
+    def test_invalid_timestamps_are_ignored(self):
+        for invalid in ("broken", "", None, 123):
+            with self.subTest(invalid=invalid):
+                row = self._row(
+                    ("start", invalid),
+                    ("start", "2026-05-01T01:00:00+00:00"),
+                    ("end", "2026-05-01T01:10:00+00:00"),
+                    ("end", invalid),
+                )
+                self.assertEqual(row["started_at"], "2026-05-01T01:00:00+00:00")
+                self.assertEqual(row["ended_at"], "2026-05-01T01:10:00+00:00")
+                self.assertEqual(row["duration_seconds"], 600.0)
+
+    def test_timestamp_without_timezone_is_utc(self):
+        row = self._row(("start", "2026-05-01T01:00:00"), ("end", "2026-05-01T01:10:00+00:00"))
+        self.assertEqual(row["duration_seconds"], 600.0)
+
+    def test_no_valid_start_has_no_duration(self):
+        row = self._row(("start", "broken"), ("end", "2026-05-01T01:10:00+00:00"))
+        self.assertEqual(row["started_at"], "broken")
+        self.assertEqual(row["ended_at"], "2026-05-01T01:10:00+00:00")
+        self.assertIsNone(row["duration_seconds"])
+
+
 class TestAggregateSessionBreakdown(unittest.TestCase):
     def test_per_session_shape(self):
         events = [
