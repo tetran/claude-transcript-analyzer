@@ -220,7 +220,7 @@ rm -rf "$TMP"
 
 ```bash
 TMP=$(mktemp -d)
-EVENT='{"hook_event_name":"UserPromptExpansion","expansion_type":"slash_command","command_name":"insights","cwd":"/projects/claude-transcript-analyzer","session_id":"demo-session-002"}'
+EVENT='{"hook_event_name":"UserPromptExpansion","expansion_type":"slash_command","command_name":"code-review","cwd":"/projects/claude-transcript-analyzer","session_id":"demo-session-002"}'
 echo "$EVENT" | USAGE_JSONL="$TMP/usage.jsonl" python3 hooks/record_skill.py
 python3 -c "
 import json
@@ -235,7 +235,7 @@ rm -rf "$TMP"
 ```output
 {
   "event_type": "user_slash_command",
-  "skill": "/insights",
+  "skill": "/code-review",
   "args": "",
   "source": "expansion",
   "project": "claude-transcript-analyzer",
