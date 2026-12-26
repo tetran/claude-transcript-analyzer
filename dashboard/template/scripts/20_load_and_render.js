@@ -222,6 +222,11 @@
       '<div class="row"><span class="k">' + r.k + '</span><span class="v">' + r.v + '</span></div>'
     ).join('');
     document.getElementById('dailySub').textContent = __periodBadge + days.length + ' days · ' + active + ' active';
+  } else {
+    document.getElementById('spark').innerHTML =
+      '<text x="400" y="88" font-size="13" fill="#7e8290" text-anchor="middle">no data</text>';
+    document.getElementById('sparkStats').innerHTML = '';
+    document.getElementById('dailySub').textContent = __periodBadge + '0 days · 0 active';
   }
 
   // ---- projects ----
