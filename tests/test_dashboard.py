@@ -734,7 +734,7 @@ class TestSessionStats:
         assert s["resume_count"] == 0
         assert s["resume_rate"] == 0.0
         assert s["compact_count"] == 0
-        assert s["permission_prompt_count"] == 0
+        assert set(s) == {"total_sessions", "resume_count", "resume_rate", "compact_count"}
 
     def test_session_stats_compact_count(self, tmp_path):
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -746,29 +746,6 @@ class TestSessionStats:
         data = mod.build_dashboard_data(events)
         # compact_start のみカウント（pair で重複しない）
         assert data["session_stats"]["compact_count"] == 2
-
-    def test_session_stats_permission_prompt_count(self, tmp_path):
-        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
-        events = [
-            {"event_type": "notification", "notification_type": "permission_prompt", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:00:00+00:00"},
-            {"event_type": "notification", "notification_type": "idle_prompt", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:01:00+00:00"},
-            {"event_type": "notification", "notification_type": "permission_prompt", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:02:00+00:00"},
-        ]
-        data = mod.build_dashboard_data(events)
-        # permission_prompt のみカウント
-        assert data["session_stats"]["permission_prompt_count"] == 2
-
-    def test_session_stats_permission_prompt_accepts_short_form(self, tmp_path):
-        """公式 hooks 仕様の短縮形 'permission' も permission_prompt と同じくカウント対象"""
-        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
-        events = [
-            {"event_type": "notification", "notification_type": "permission", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:00:00+00:00"},
-            {"event_type": "notification", "notification_type": "permission_prompt", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:01:00+00:00"},
-            {"event_type": "notification", "notification_type": "idle", "session_id": "s1", "project": "p", "timestamp": "2026-01-01T00:02:00+00:00"},
-        ]
-        data = mod.build_dashboard_data(events)
-        assert data["session_stats"]["permission_prompt_count"] == 2
-
 
 class TestHTTPEndpoints:
     def _start_server(self, mod):
@@ -1139,8 +1116,6 @@ _DASHBOARD_DATA_SCHEMA = {
     "skill_cooccurrence": list,
     "project_skill_matrix": dict,
     "subagent_failure_trend": list,
-    "permission_prompt_skill_breakdown": list,
-    "permission_prompt_subagent_breakdown": list,
     "compact_density": dict,
     "session_stats": dict,
     "health_alerts": list,
@@ -1214,7 +1189,7 @@ class TestDashboardPackageLayout:
             "load_events", "load_health_alerts",
             "aggregate_skills", "aggregate_subagents", "aggregate_daily",
             "aggregate_projects", "aggregate_hourly_heatmap",
-            "aggregate_permission_breakdowns", "aggregate_session_stats",
+            "aggregate_session_stats",
             "_filter_events_by_period", "_filter_usage_events",
         ),
         "dashboard.api": ("build_dashboard_data",),

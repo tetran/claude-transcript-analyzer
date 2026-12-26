@@ -11,7 +11,7 @@
 設計判断:
 - `random.Random(42)` で seed 固定、再実行で同じ画面が出る (PR diff 安定)
 - skill/project 名は意味の通る demo 用 (acme-saas, frontend-design など)
-- 全 4 panel が meaningful に埋まる: Quality は failure / permission / compact 全てに
+- 全 4 panel が meaningful に埋まる: Quality は failure / compact の両方に
   しっかり数字を作る
 - Surface の hibernating panel 用に SKILL.md fixture を `skills/` 配下に作成
 """
@@ -216,17 +216,6 @@ def make_compact_start(days_ago: float, *, sess: str, project: str,
     }
 
 
-def make_permission_notif(days_ago: float, *, sess: str,
-                          hour: int | None = None) -> dict:
-    h = hour if hour is not None else 12
-    return {
-        "event_type": "notification",
-        "notification_type": "permission",
-        "session_id": sess,
-        "timestamp": iso(days_ago, hours_ago=24 - h),
-    }
-
-
 def build_events() -> list[dict]:
     events: list[dict] = []
     sess_counter = [1]
@@ -308,56 +297,6 @@ def build_events() -> list[dict]:
             for _ in range(n):
                 d = RNG.uniform(1, 50)
                 events.append(make_compact_start(d, sess=sess, project=project))
-
-    # ── (5) permission notifications (Quality / permission breakdown) ──
-    # skill_tool / subagent invocation の execution interval にカブるように作る。
-    # 単純に各 skill_tool / subagent_start イベントから一定確率で生成して同 session の
-    # 同 timestamp 直後に notification を打ち込む。
-    skill_events_for_perm = [ev for ev in events if ev.get("event_type") == "skill_tool"]
-    subagent_starts = [ev for ev in events if ev.get("event_type") == "subagent_start"]
-
-    perm_skill_targets = {
-        "frontend-design": 0.18,
-        "update-config": 0.55,  # 高 rate を演出
-        "webapp-testing": 0.42,
-        "chrome-devtools-mcp": 0.30,
-        "security-review": 0.25,
-        "claude-api": 0.10,
-    }
-    perm_subagent_targets = {
-        "Explore": 0.12,
-        "ui-designer": 0.45,
-        "general-purpose": 0.20,
-        "worktree-cleanup": 0.30,
-    }
-
-    for ev in skill_events_for_perm:
-        p = perm_skill_targets.get(ev.get("skill", ""), 0.04)
-        if RNG.random() < p:
-            ts = datetime.fromisoformat(ev["timestamp"]) + timedelta(
-                milliseconds=RNG.randint(50, 500)
-            )
-            events.append({
-                "event_type": "notification",
-                "notification_type": "permission",
-                "session_id": ev["session_id"],
-                "timestamp": ts.isoformat(),
-            })
-
-    for ev in subagent_starts:
-        p = perm_subagent_targets.get(ev.get("subagent_type", ""), 0.03)
-        if RNG.random() < p:
-            # subagent_start.timestamp は終了時刻なので、duration を遡って interval 内 ts を作る
-            end = datetime.fromisoformat(ev["timestamp"])
-            duration_ms = ev.get("duration_ms", 1000)
-            offset_ms = RNG.randint(0, max(1, duration_ms - 100))
-            ts = end - timedelta(milliseconds=offset_ms)
-            events.append({
-                "event_type": "notification",
-                "notification_type": "permission",
-                "session_id": ev["session_id"],
-                "timestamp": ts.isoformat(),
-            })
 
     return events
 

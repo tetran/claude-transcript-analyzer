@@ -24,7 +24,7 @@
 
   // 全 popup に対して placePop を呼んで data-place を再計算する。
   // hover 表示は CSS `:hover` が直接 visibility を切り替えるため click 経路の
-  // placePop が呼ばれず、右端 KPI (PERMISSION GATE) の tooltip が viewport を
+  // placePop が呼ばれず、右端 KPI の tooltip が viewport を
   // 飛び出して横スクロールを誘発していた (Issue #41)。dynamic re-render 後と
   // resize 後にこれを呼んで、hover 表示前に正しい data-place を確定させる。
   function placeAllPops() {

@@ -235,14 +235,14 @@ dashboard/template/
 │   ├── 20_help_tooltip.css # help button + data tooltip
 │   ├── 30_pages.css        # multipage shell (Issue #57)
 │   ├── 40_patterns.css     # heatmap + cooccurrence + project×skill (Issue #58/59)
-│   ├── 50_quality.css      # subagent percentile/failure + permission + compact (Issue #60/61)
+│   ├── 50_quality.css      # subagent percentile/failure + compact (Issue #60/61)
 │   └── 60_surface.css      # Surface 3 panel + tooltip border (Issue #74)
 └── scripts/
     ├── 00_router.js              # hash router IIFE (独立 <script>)
     ├── 10_helpers.js             # esc / fmtN / pad / setConnStatus
     ├── 20_load_and_render.js     # async loadAndRender (KPI / ranking / sparkline / projects)
     ├── 30_renderers_patterns.js  # heatmap / cooccurrence / matrix renderers
-    ├── 40_renderers_quality.js   # percentile / failure / permission / compact renderers
+    ├── 40_renderers_quality.js   # percentile / failure / compact renderers
     ├── 50_renderers_surface.js   # Surface invocation / lifecycle / hibernating + fmtDur
     ├── 60_hashchange_listener.js # hashchange → loadAndRender 再実行
     ├── 70_init_eventsource.js    # 初回描画 + EventSource (live refresh)

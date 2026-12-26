@@ -175,14 +175,7 @@ result.append(inv.get("start") or inv["lifecycle"])
 
 ### `subagent_lifecycle_start` は `duration_ms` を持たない
 
-`hooks/record_subagent.py:_handle_subagent_start` (SubagentStart hook handler) は `duration_ms` を **書かない**。`subagent_stop` のみが書く。Lifecycle-only invocation で `ev.duration_ms` を直読みすると `None` で、interval が `(base, base)` の点区間に潰れる — Issue #61 で長時間 subagent 中の permission notification を取り逃した実バグ。
-
-### Helper の使い分け
-
-| Helper | 入力 | 出力 | 使う場面 |
-|---|---|---|---|
-| `subagent_invocation_interval(ev)` | rep event 単体 | `(start_ts, end_ts)` | rep event が start-with-duration を持っていることが既知の時 |
-| `usage_invocation_intervals(events)` | events list | `[(start_ts, end_ts, rep_ev), ...]` | lifecycle-only invocation を含む可能性がある時 (= 通常はこちら)。stop pairing で duration を補完 |
+`hooks/record_subagent.py:_handle_subagent_start` (SubagentStart hook handler) は `duration_ms` を **書かない**。`subagent_stop` のみが書く。Lifecycle-only invocation で `ev.duration_ms` を直読みすると `None` になるので、所要時間は対応する stop から取る。
 
 新しい timing analytics を書く時は **lifecycle-only branch の test を別に 書く**。fixture が `duration_ms=N_000` を強制する scaffolding は本番 shape と乖離するので、`duration_ms` を omit した regression test を 1 本足す。
 
@@ -190,36 +183,6 @@ result.append(inv.get("start") or inv["lifecycle"])
 
 - `PostToolUse(<tool>)` の `_now_iso()` は **終了時刻**。event_type に `start` が入っていても発火時刻は完了時。field 名だけでなく hook の発火 タイミングを audit する。
 - 代表イベントの選択 1 行 (`a or b`) に巨大な timing semantic が乗る。 downstream attribution が「両 hook = ?」branch を持つ時はその branch が fire する fixture を意識的に作る。
-- 区間 helper を 2 層に分ける: per-event interval helper (event type の timing 意味を解釈) + attribution function (interval を消費して帰属判定)。 「event type の意味」と「帰属アルゴリズム」が分離されて test しやすい。
-
-## Permission attribution — execution-window primary + backward fallback
-
-Permission notification (event A) を「直前の何の cause (event B) が起こした のか」温度感で帰属させる時、backward-only window や symmetric window 単体 だと **長時間 cause** を取りこぼす。
-
-### Two-stage cover strategy
-
-1. **Primary — execution-window cover**: 各 cause B に `[B.start_ts, B.end_ts]` (= duration_ms 利用) を計算。`A.ts` がこの区間内 に入ったら帰属 (高信頼: A が B のライフタイム内に発生)。
-2. **Fallback — backward window**: 区間 cover で当たらない A は `B.end_ts ∈ [A.ts - W, A.ts]` の B (= 直近 W 秒以内に終わった B) を探し、 最直近を採用。
-3. **Tiebreaker**: 同 tier 内では「最直近の start_ts (cover tier) / 最直近の end_ts (after tier)」が勝つ。「最近の cause に帰属」semantic。
-
-### なぜ 2 段必要か
-
-- **backward-only**: B が in-flight (B.ts は END を記録) のとき、A < B.end_ts だと B.ts が見えず取り逃す。長時間 subagent では致命的。
-- **symmetric window** (`B.ts ∈ [A.ts - W, A.ts + W]`): B の duration < W なら catch するが、B.duration > W で取り逃す。さらに「abs delta 最小」基準だと 本当に A の原因でない future B に誤帰属しうる。
-
-cause 間に **duration の orders-of-magnitude 差** (skill_tool ~秒 vs subagent ~分) があれば execution-window が必須。
-
-### Single-attribution invariant
-
-「1 A → 1 B」policy を採用すると、category (skill / subagent) ごとの table を sum して double-count しない。`sum(skill_attrib) + sum(subagent_attrib) ≤ total_A_count` の disjoint 不変条件は test 可能で、将来読者に policy を pin する。
-
-### Orphan は意図的に落とす
-
-window 内に B が無い A は **orphan** として attribution しない。 `orphan_count` を観測値として記録し、ratio が高い (>30%) なら window が 狭い、低い (<5%) なら over-attribution の疑い、というチューニング指標に。 **window 定数を URL param / settings に最初から expose しない** — 観測前の premature configurability は害が多い。
-
-### 4 boundary fixture
-
-test fixture には: (a) cause が notif を cover、(b) cause が window 内 直前に終了 (backward)、(c) cause が window 外 (drop)、(d) 異 tier の複数 candidate (cover が after に勝つ) の 4 ケースを入れる。
 
 ## Module responsibility boundary
 
@@ -228,25 +191,13 @@ test fixture には: (a) cause が notif を cover、(b) cause が window 内 �
 | module | owns | imports / consumes |
 |---|---|---|
 | `analyzer/subagent.py` | invocation 同定 (`(session, type)` バケット, merge window), pair-with-stop, failure rules, percentiles, weekly trend, interval semantics — 「subagent invocation 意味論」全部 | (lower-level: 他の module から import される側) |
-| `dashboard/server.py` | dashboard 固有 filter, API response shape 構築, skill_tool side helper (`_skill_event_interval`) | `analyzer.subagent` を import |
+| `dashboard/server.py` | dashboard 固有 filter, API response shape 構築 | `analyzer.subagent` を import |
 
 ### 規律: cross-cutting helper は **lower module** に置く
 
 `analyzer/subagent.py` は `dashboard/server.py` と `reports/summary.py` の **両方** に既に依存される位置。新 helper を `dashboard/server.py` 側に 書くと、後で `reports/` でも要るとなった時に migration コスト (rewrite + import 配線) が発生する。
 
 判断ルール: 「`reports/summary.py` がいつかこの helper を必要とする可能性 があるか?」 yes なら最初から `analyzer/subagent.py` に置いて dashboard が import する。
-
-### Skill_tool helper の非対称配置は意図的
-
-`_skill_event_interval()` は `dashboard/server.py` 側に残す — skill_tool は **`analyzer/subagent.py` の type scope 外**。「機能で co-locate」(permission attribution は両 type を扱うから 1 module に統合) ではなく **「ドメイン型 で co-locate」** (subagent 側 interval は analyzer.subagent、skill 側 interval は dashboard) という規律。
-
-将来 `reports/summary.py` で skill_tool interval が必要になれば skill helper は別途 migrate する。subagent helper は **すでに lowest dependency 層に いる**。
-
-### 表面対称性で「揃える」reflex に注意
-
-「subagent 側だけ抽出されてるのは不揃いだから skill 側も上げよう」型の リファクタは、**skill_tool が `analyzer/subagent.py` の責務範囲外** という 契約を破壊する。
-
-ルール: shared logic は **すべての consumer の dependency 層に既にある最低位 module** に流れ落ちる。それ以上の hoisting は責務拡大であって対称性回復では ない。
 
 ## Known artifact: SubagentStop hook の type 欠損 / agent_id 多重発火
 
@@ -334,8 +285,5 @@ semantic 変更 (本 PR の dedup 追加など) は dashboard 経路にも自動
 | failure / duration ペアリング | `analyzer.subagent.aggregate_subagent_metrics()` |
 | pair-with-stop (cross-bucket attribution) | `analyzer.subagent._pair_invocations_with_stops()` |
 | ヘッドライン用代表イベント | `analyzer.subagent.usage_invocation_events()` |
-| 区間 helper (rep event 単体) | `analyzer.subagent.subagent_invocation_interval()` |
-| 区間 helper (lifecycle-only 補完) | `analyzer.subagent.usage_invocation_intervals()` |
 | マージウィンドウ定数 | `analyzer.subagent.INVOCATION_MERGE_WINDOW_SECONDS = 1.0` |
-| skill 側 interval (boundary 外) | `dashboard/server.py:_skill_event_interval()` |
 

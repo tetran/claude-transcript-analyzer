@@ -74,30 +74,6 @@
   }
   .data-tip[data-kind="trend"] { border-left-color: var(--mint); }
 
-  /* permission breakdown table (Issue #61 / A2) */
-  .perm-table {
-    width: 100%; border-collapse: collapse; font-size: 12px;
-    font-family: var(--ff-mono);
-  }
-  .perm-table th {
-    text-align: left; color: var(--ink-faint); font-weight: 500;
-    padding: 6px 8px; border-bottom: 1px solid var(--line);
-  }
-  .perm-table th.num, .perm-table td.num {
-    text-align: right; font-variant-numeric: tabular-nums;
-  }
-  .perm-table tbody tr { border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
-  .perm-table tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
-  .perm-table tbody tr:focus-visible { outline: 2px solid var(--mint); outline-offset: -1px; }
-  .perm-table td { padding: 5px 8px; color: var(--ink); }
-  .perm-table td.name { color: var(--mint); }   /* skill = mint */
-  .perm-table#quality-perm-subagent td.name { color: var(--coral); }  /* subagent = coral */
-  .perm-table td.dim { color: var(--ink-faint); }
-  .perm-table td.rate-warn { color: var(--peach); font-weight: 500; }
-  .perm-table .empty { text-align: center; color: var(--ink-faint); padding: 24px 0; }
-  .data-tip[data-kind="perm-skill"] { border-left-color: var(--mint); }
-  .data-tip[data-kind="perm-subagent"] { border-left-color: var(--coral); }
-
   /* compact density (Issue #61 / A3) */
   .compact-grid {
     display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 2fr);

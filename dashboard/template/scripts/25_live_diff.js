@@ -34,7 +34,6 @@
     { id: 'kpi-sess',    sing: 'session',              plur: 'sessions' },
     { id: 'kpi-projs',   sing: 'project',              plur: 'projects' },
     { id: 'kpi-compact', sing: 'compaction',           plur: 'compactions' },
-    { id: 'kpi-perm',    sing: 'permission',           plur: 'permissions' },
   ];
   const __TOAST_MAX_SEGMENTS = 4;
   const __HIGHLIGHT_MS = 1500;
@@ -70,7 +69,6 @@
       'kpi-sess':    Number(ss.total_sessions) || 0,
       'kpi-resume':  Number(ss.resume_rate) || 0,
       'kpi-compact': Number(ss.compact_count) || 0,
-      'kpi-perm':    Number(ss.permission_prompt_count) || 0,
     };
     const lede = {
       ledeEvents:   Number(d.total_events) || 0,
