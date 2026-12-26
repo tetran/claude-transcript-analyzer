@@ -46,7 +46,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 856cf525d442: Issue #98 Skill 同時利用マトリクスの手動起動トグル
 # - b465a73e83da: Issue #126 期間の既定を 30d に変更、静的 export で期間トグルを隠す
 # - 10c95547d2c6: Issue #179 データの無い期間の日別利用件数
-EXPECTED_TEMPLATE_SHA256 = "10c95547d2c64378b0f80edd9917e05c7162d86c42604267f676416cbbe14896"
+# - 730358b48855: Issue #180 狭い画面で Patterns の表とヒートマップを panel 内でスクロール
+EXPECTED_TEMPLATE_SHA256 = "730358b48855cd33ca844c6616b89138f875da719e6f842145a226f9174c7550"
 
 
 def _load_dashboard_module(tmp_path: Path):

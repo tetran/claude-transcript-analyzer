@@ -8,6 +8,11 @@
     font-family: var(--ff-mono);
     font-size: 10.5px;
   }
+  /* cell の最小幅 (24 列) が panel に収まらない幅では、ページではなく panel の中で
+     スクロールする (Issue #180)。広い画面にも付けると、端の cell の outline が切れる。 */
+  @media (max-width: 720px) {
+    .heatmap { overflow-x: auto; padding: 0 3px 3px 0; }
+  }
   .heatmap-col-axis {
     display: contents;
   }
@@ -57,6 +62,7 @@
   /* ---------- skill cooccurrence (Issue #59 / B1) ---------- */
   /* ボタンの見た目は 30_pages.css で期間トグルと共有する (Issue #98)。 */
   .cooc-toggle { margin-bottom: 8px; }
+  .cooc-scroll { overflow-x: auto; }
   .cooc-table {
     width: 100%;
     border-collapse: collapse;

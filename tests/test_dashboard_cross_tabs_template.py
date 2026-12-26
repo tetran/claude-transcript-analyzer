@@ -107,6 +107,13 @@ class TestPatternsCrossTabsDOM:
         assert ">sessions<" in template or "'sessions'" in template
         assert 'co-occurrences' not in template
 
+    def test_wide_content_scrolls_inside_panel(self):
+        # Issue #180: 幅の狭い画面で、表とヒートマップがページごと横にはみ出さない
+        template = _load_template()
+        assert re.search(r'<div class="cooc-scroll">\s*<table class="cooc-table" id="patterns-cooccurrence">', template)
+        assert re.search(r"\.cooc-scroll \{ overflow-x: auto; \}", template)
+        assert re.search(r"@media \(max-width: 720px\) \{\s*\.heatmap \{[^}]*overflow-x: auto;", template)
+
     def test_cooccurrence_help_states_both_scopes(self):
         # Issue #98: 既定は手動起動分も数え、トグルで Skill ツールの呼び出しだけに絞れる
         template = _load_template()
