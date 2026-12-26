@@ -57,8 +57,16 @@
   //  Skill cooccurrence renderer (Issue #59 / B1)
   //  page-scoped early-out + 空配列時の empty state 表示。pair は server から
   //  すでに count 降順 + lexicographic 昇順で並んでおり、再 sort 不要。
+  //
+  //  手動起動分を含む / 除くはトグルで選ぶ (Issue #98)。server が両方の集計を
+  //  返すので、切り替えでは再取得せず、直近の描画の引数で描き直す。
   // ============================================================
-  function renderSkillCooccurrence(items, periodBadge) {
+  let __coocManual = 'include';
+  let __coocLastArgs = null;
+
+  function renderSkillCooccurrence(allItems, llmOnlyItems, periodBadge) {
+    __coocLastArgs = [allItems, llmOnlyItems, periodBadge];
+    const items = (__coocManual === 'include') ? allItems : llmOnlyItems;
     const __badge = (typeof periodBadge === 'string') ? periodBadge : '';
     if (document.body.dataset.activePage !== 'patterns') return;
     const tbody = document.querySelector('#patterns-cooccurrence tbody');
@@ -85,6 +93,20 @@
       sub.textContent = __badge + list.length + ' pairs (top 100)';
     }
   }
+
+  function wireCoocToggle() {
+    const buttons = document.querySelectorAll('#coocToggle button[data-cooc-manual]');
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        __coocManual = btn.dataset.coocManual;
+        buttons.forEach((other) => {
+          other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+        });
+        if (__coocLastArgs) renderSkillCooccurrence(...__coocLastArgs);
+      });
+    });
+  }
+  wireCoocToggle();
 
   // ============================================================
   //  Project × Skill heatmap renderer (Issue #59 / B2)

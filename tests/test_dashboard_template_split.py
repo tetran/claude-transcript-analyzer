@@ -43,8 +43,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 47e73b9eeea5: v0.8.6 release / footer bump
 # - e440e999a393: Issue #160 hp-sessions の期間と進行中の説明
 # - 7e5fb7a0a7ff: v0.8.7 release / footer bump
-# - 389af35167f7: Issue #98 hp-cooc の集計対象 (手動起動分の除外)
-EXPECTED_TEMPLATE_SHA256 = "389af35167f7df0a9e90a0b22c434f00f544039a73f4e97889941ddfad71d119"
+# - 856cf525d442: Issue #98 Skill 同時利用マトリクスの手動起動トグル
+EXPECTED_TEMPLATE_SHA256 = "856cf525d442f681a093d90e566457cefe9c70d793508f369b35edf8250a6798"
 
 
 def _load_dashboard_module(tmp_path: Path):

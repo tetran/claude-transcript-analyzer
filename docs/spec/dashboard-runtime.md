@@ -166,3 +166,14 @@ hashchange listener を 1 本持つ。router IIFE は先に登録されている
 - **Badge 表示**: response の `period_applied !== 'all'` のとき Overview の
   `dailySub` / `skillSub` / `subSub` / `projSub` と Patterns 3 sub に
   `<period> 集計 · ` を additive prefix。`'all'` のときは prefix なし (現状互換)。
+
+### 共起マトリクスのトグル (Issue #98, v0.8.8〜)
+
+- **配置**: Patterns の「Skill 同時利用マトリクス」panel の表の上。2 ボタン
+  (`data-cooc-manual="include|exclude"`、表示は「手動起動を含む」「手動起動を除く」)。
+  見た目と `aria-pressed` による状態表示は期間トグルと同じ
+- **既定**: 手動起動を含む (`skill_cooccurrence`)。除くを選ぶと `skill_cooccurrence_llm_only` を描画する
+- **切り替え**: 再 fetch せず、直近に受け取ったデータで描き直す。このため static export でも動く。
+  表、sub の件数、空のときの `no data` が選択に連動する
+- **State**: `30_renderers_patterns.js` の closure-private `__coocManual`。live refresh と期間の
+  切り替えでは維持し、reload で既定に戻る (永続化なし)
