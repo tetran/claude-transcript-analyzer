@@ -49,14 +49,24 @@ ls -1 hooks reports dashboard analyzer | grep -v "__pycache__"
 analyzer:
 __init__.py
 archive
+builtin_commands.py
 cost.py
 hot_append.py
 platform
 rescan
 server_registry.py
+session.py
+slash_command.py
 subagent.py
+usage_log.py
 
 dashboard:
+__init__.py
+aggregate.py
+api.py
+config.py
+http_runtime.py
+render.py
 server.py
 template
 
@@ -90,7 +100,7 @@ summary.py
 | `analyzer/hot_append.py` | ファイルロック付きで append-only 書き込み |
 | `reports/summary.py` | ターミナルに集計レポート |
 | `reports/export_html.py` | スタンドアロン HTML レポート生成 |
-| `dashboard/server.py` | ブラウザ向けライブダッシュボード (SSE 配信) |
+| `dashboard/server.py` | ブラウザ向けライブダッシュボード (SSE 配信) の起動口。実装は同じ `dashboard/` の `config` / `aggregate` / `api` / `render` / `http_runtime` に分かれている (詳しくは `docs/reference/dashboard-server.md`) |
 
 ---
 
@@ -220,7 +230,7 @@ rm -rf "$TMP"
 
 ```bash
 TMP=$(mktemp -d)
-EVENT='{"hook_event_name":"UserPromptExpansion","expansion_type":"slash_command","command_name":"insights","cwd":"/projects/claude-transcript-analyzer","session_id":"demo-session-002"}'
+EVENT='{"hook_event_name":"UserPromptExpansion","expansion_type":"slash_command","command_name":"code-review","cwd":"/projects/claude-transcript-analyzer","session_id":"demo-session-002"}'
 echo "$EVENT" | USAGE_JSONL="$TMP/usage.jsonl" python3 hooks/record_skill.py
 python3 -c "
 import json
@@ -235,7 +245,7 @@ rm -rf "$TMP"
 ```output
 {
   "event_type": "user_slash_command",
-  "skill": "/insights",
+  "skill": "/code-review",
   "args": "",
   "source": "expansion",
   "project": "claude-transcript-analyzer",
