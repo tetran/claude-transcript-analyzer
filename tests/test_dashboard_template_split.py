@@ -44,8 +44,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - e440e999a393: Issue #160 hp-sessions の期間と進行中の説明
 # - 7e5fb7a0a7ff: v0.8.7 release / footer bump
 # - 856cf525d442: Issue #98 Skill 同時利用マトリクスの手動起動トグル
-# - 7e4963a7b02b: Issue #126 期間の既定を 30d に変更、静的 export で期間トグルを隠す
-EXPECTED_TEMPLATE_SHA256 = "7e4963a7b02beb76d7c4144274a5a583f7699379f6e4a167d2db205216855a86"
+# - b465a73e83da: Issue #126 期間の既定を 30d に変更、静的 export で期間トグルを隠す
+EXPECTED_TEMPLATE_SHA256 = "b465a73e83dae0e779ea5c047b8e9358ffbc22c6e56cd22d621bf39df9da3d70"
 
 
 def _load_dashboard_module(tmp_path: Path):
