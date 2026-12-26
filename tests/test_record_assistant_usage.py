@@ -5,7 +5,7 @@
 - main session transcript からの収集 (`source="main"`)
 - per-subagent transcript からの収集 (`source="subagent"`)
 - Issue #93 で確定した `subagent_type == ""` filter rule (orphan invocation 除外)
-- `(session_id, message_id)` first-wins dedup (再発火 / 二重観測 idempotent)
+- `message_id` first-wins dedup (再発火 / 二重観測 / fork の写しでも 1 件)
 - model 切替の per-message 記録
 - service_tier / inference_geo / speed の passthrough
 - naive timestamp / 欠損 message_id の silent skip
@@ -405,6 +405,18 @@ class TestConcurrentHooks(_BaseFixture):
             self.run_hook(self.make_payload())
         self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
 
+    def test_message_recorded_by_another_session_before_append(self):
+        # fork 元と fork 先の Stop が重なり、fork 元が先に書いた場合 (Issue #158)
+        def other_session_records():
+            with self.usage_file.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "event_type": "assistant_usage", "session_id": "origin", "message_id": "m0",
+                }) + "\n")
+
+        with self._call_before_reading_transcript(other_session_records):
+            self.run_hook(self.make_payload())
+        self.assertEqual(self._message_ids(), ["m0", "m1", "m2", "m3", "m4"])
+
 
 class TestUnreadableUsageLog(_BaseFixture):
     def test_nothing_is_recorded_and_the_stop_hook_stays_silent(self):
@@ -445,6 +457,41 @@ class TestDedupByMessageId(_BaseFixture):
         self.assertEqual(len(au), 1)
         # main 経路を先に処理 → source="main" が first-wins
         self.assertEqual(au[0]["source"], "main")
+
+
+class TestForkedSession(_BaseFixture):
+    """Issue #158: fork 先の transcript に写された fork 元の message は、1 回だけ記録する。"""
+
+    def setUp(self):
+        super().setUp()
+        history = [
+            _assistant_record("m1", "2026-05-01T10:00:01.000Z"),
+            _assistant_record("m2", "2026-05-01T10:00:02.000Z"),
+        ]
+        self.fork_transcript = self.tmpdir / "fork.jsonl"
+        _write_jsonl(self.transcript, history)
+        _write_jsonl(self.fork_transcript,
+                     history + [_assistant_record("m3", "2026-05-01T10:00:03.000Z")])
+
+    def _run_fork_hook(self):
+        self.run_hook(self.make_payload(session_id="fork", transcript_path=self.fork_transcript))
+
+    def _recorded(self):
+        return [(e["session_id"], e["message_id"]) for e in self.assistant_usage_events()]
+
+    def test_history_recorded_by_the_original_session_is_not_recorded_again(self):
+        self.run_hook(self.make_payload())
+        self._run_fork_hook()
+        self.assertEqual(self._recorded(), [("s1", "m1"), ("s1", "m2"), ("fork", "m3")])
+
+    def test_history_without_a_record_belongs_to_the_fork(self):
+        self._run_fork_hook()
+        self.assertEqual(self._recorded(), [("fork", "m1"), ("fork", "m2"), ("fork", "m3")])
+
+    def test_original_session_does_not_record_what_the_fork_recorded(self):
+        self._run_fork_hook()
+        self.run_hook(self.make_payload())
+        self.assertEqual(self._recorded(), [("fork", "m1"), ("fork", "m2"), ("fork", "m3")])
 
 
 class TestModelSwitchInSession(_BaseFixture):
@@ -631,7 +678,7 @@ class TestSnapshot(_BaseFixture):
              "timestamp": "2026-05-01T10:00:01+00:00"},
         ])
         snapshot = _read_snapshot(self.usage_file, "s1")
-        self.assertEqual(snapshot.message_keys, {("s1", "m1")})
+        self.assertEqual(snapshot.message_keys, {"m1"})
         self.assertEqual(snapshot.valid_agent_ids, {"agent1"})
 
 
