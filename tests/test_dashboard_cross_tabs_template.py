@@ -107,11 +107,11 @@ class TestPatternsCrossTabsDOM:
         assert ">sessions<" in template or "'sessions'" in template
         assert 'co-occurrences' not in template
 
-    def test_cooccurrence_help_states_llm_launched_skills_only(self):
-        # Issue #98: 集計対象は LLM が起動した skill だけで、手動起動分は含めない
+    def test_cooccurrence_help_states_skill_tool_calls_only(self):
+        # Issue #98: 集計対象は Skill ツールの呼び出し (失敗も含む) だけで、手動起動分は含めない
         template = _load_template()
         body = re.search(r'id="hp-cooc".*?<span class="pop-body">(.*?)</span>', template, re.S).group(1)
-        assert "LLM が <code>Skill</code> ツールで起動した skill のペア" in body
+        assert "LLM が <code>Skill</code> ツールで呼び出した skill のペア" in body
         assert "slash command で手動起動した分と subagent は対象外" in body
 
     def test_projskill_sub_label_includes_covered_count(self):
