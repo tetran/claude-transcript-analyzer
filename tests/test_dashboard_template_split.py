@@ -43,7 +43,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 47e73b9eeea5: v0.8.6 release / footer bump
 # - e440e999a393: Issue #160 hp-sessions の期間と進行中の説明
 # - 7e5fb7a0a7ff: v0.8.7 release / footer bump
-EXPECTED_TEMPLATE_SHA256 = "7e5fb7a0a7fffb6406bae3e2dfb03b4a5b4740ee6d4c452625537d30340732eb"
+# - d15c559e2d5f: Issue #98 hp-cooc の集計対象 (手動起動分の除外)
+EXPECTED_TEMPLATE_SHA256 = "d15c559e2d5fb803db50b4836b93cb34dbb2c8e2bc0ec59e6bd44291e00eba9d"
 
 
 def _load_dashboard_module(tmp_path: Path):
