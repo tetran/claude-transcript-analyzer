@@ -15,8 +15,8 @@ background subagent や書き込みが遅れた transcript の末尾がまだ読
 続きを拾うが、最後の Stop より後の分は SessionEnd でしか拾えない。
 
 dedup:
-- 1 つの transcript の中で同じ message の行が複数あれば、最後の行の usage を使う。最初の行は
-  書きかけのことがある (Issue #162)。
+- 1 つの transcript の中で同じ message の行が複数あれば、usage を読めた最後の行を使う。
+  先の行は書きかけのことがある (Issue #162)。
 - 記録済みの event に対しては `message_id` first-wins。既存 `usage.jsonl` を line scan
   して set 化、新規分のみ append。main / subagent 経路の二重観測も、fork 先の transcript に写された
   fork 元の message も、1 件に収束する (Issue #158)。
@@ -69,6 +69,20 @@ def _parse_iso(ts: str) -> datetime | None:
     return dt
 
 
+def _token_counts(usage: dict) -> dict[str, int] | None:
+    """token 数を event field の名前で返す。欠損と null は 0、数値として読めない値があれば None。"""
+    try:
+        return {
+            "input_tokens": int(usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            # transcript の `_input_tokens` サフィックスを event field では `_tokens` に統一
+            "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
+            "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
+        }
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _cache_creation_1h_tokens(usage: dict) -> int | None:
     """`cache_creation` 内訳から 1h TTL 分の cache write token を取り出す。
 
@@ -100,12 +114,14 @@ def _extract_assistant_usage(
 ) -> Iterator[dict]:
     """transcript から assistant_usage event 候補を、message ごとに 1 件 yield する。
 
-    同じ message の行が複数あれば、最後の行の usage を使う。timestamp と順序は最初の行のもの。
+    同じ message の行が複数あれば、usage を読めた最後の行の値を使う。timestamp と順序は、usage を
+    読めた最初の行のもの。
 
     skip 規律:
     - JSON parse 失敗 → skip
     - `message.role != "assistant"` → skip
     - `message.usage` 欠損 → skip
+    - token の値を数値として読めない → skip
     - `message.id` 欠損 → skip (dedup key を作れない)
     - timestamp parse 失敗 / naive → skip
     - 2 行目以降で `output_tokens` が整数でない → skip (読めた usage を残す)
@@ -132,6 +148,9 @@ def _extract_assistant_usage(
         usage = msg.get("usage")
         if not isinstance(usage, dict):
             continue
+        token_counts = _token_counts(usage)
+        if token_counts is None:
+            continue
         msg_id = msg.get("id") or ""
         if not msg_id:
             continue
@@ -149,11 +168,7 @@ def _extract_assistant_usage(
             "session_id": session_id,
             "timestamp": ts_iso,
             "model": msg.get("model", "") or "",
-            "input_tokens": int(usage.get("input_tokens") or 0),
-            "output_tokens": int(usage.get("output_tokens") or 0),
-            # transcript の `_input_tokens` サフィックスを event field では `_tokens` に統一
-            "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
-            "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
+            **token_counts,
             # cache_creation_tokens (5m + 1h の合計) のうち 1h TTL 分
             "cache_creation_1h_tokens": _cache_creation_1h_tokens(usage),
             "message_id": msg_id,

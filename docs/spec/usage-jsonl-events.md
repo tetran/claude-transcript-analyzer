@@ -168,8 +168,9 @@ dispatch table) も `docs/transcript-format.md` に集約。
 ### `assistant_usage` 注意 (Issue #99 / v0.8.0〜)
 
 - **同じ message の行が複数ある場合** (Issue #162): transcript には同じ `message.id` の行が複数書かれ、最初の行が
-  書きかけの usage (`output_tokens` が 1 などの小さい値、`speed` なし) のことがある。1 つの transcript の中では、**最後の行**の usage を使う。
-  `timestamp` と記録の順序は最初の行のもの。usage の無い行や不正な行では置き換えない。live hook と rescan で共通。
+  書きかけの usage (`output_tokens` が 1 などの小さい値、`speed` なし) のことがある。1 つの transcript の中では、usage を読めた**最後の行**の値を使う。
+  `timestamp` と記録の順序は、usage を読めた**最初の行**のもの。usage の無い行や不正な行では置き換えない。
+  live hook と rescan で共通。
   - **既知の制約**: 記録の時点で書きかけの行しか無ければ、待たずにその値で記録する。`usage.jsonl` は追記のみなので、
     後から確定した行が書かれても更新しない (`--overwrite` を付けない rescan でも補正されない)。出力 token と cost が少なく残る
 - **dedup key**: 記録済みの event に対しては、live hook も rescan も `message_id` で **first wins** (先に記録した方が残る)。session を見ないのは、
@@ -243,6 +244,7 @@ dispatch table) も `docs/transcript-format.md` に集約。
   SessionEnd が発火せずに終わった session や、SessionEnd より後に書かれた分は rescan で補う。
 - **drop 条件 (silent skip)**:
   - `message_id` 欠損 → drop。dedup key を作れないため
+  - token の値を数値として読めない → その行を drop (欠損と `null` は `0` として読む)
   - timestamp parse 失敗 / 空 → drop
   - naive datetime も UTC として扱わず drop (= 既存
     `analyzer.subagent._week_start_iso` の safety belt 規律とは別。本 event は

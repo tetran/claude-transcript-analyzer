@@ -167,6 +167,20 @@ class TestRescanBackfill:
             ("m2", "subagent", "2026-05-01T10:00:00+00:00", 500, "standard"),
         ]
 
+    def test_line_with_unreadable_tokens_does_not_stop_the_rescan(self, tmp_path):
+        broken = _assistant_rec("m1", "2026-05-01T10:00:02.000Z")
+        broken["message"]["usage"]["input_tokens"] = "broken"
+        transcripts = tmp_path / "projects"
+        _write_jsonl(transcripts / "-tmp-proj" / "s1.jsonl", [
+            _assistant_rec("m1", "2026-05-01T10:00:00.000Z"),
+            broken,
+            _assistant_rec("m2", "2026-05-01T10:00:03.000Z"),
+        ])
+        usage = tmp_path / "usage.jsonl"
+        assert _run_rescan(transcripts, usage).returncode == 0
+        assert [(e["message_id"], e["input_tokens"]) for e in _au_events(usage)] == [
+            ("m1", 100), ("m2", 100)]
+
     def test_main_transcript_assistant_usage_backfilled(self, tmp_path):
         transcripts_dir = tmp_path / "projects"
         proj_dir = transcripts_dir / "-Users-foo-myproj"
