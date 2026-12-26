@@ -96,7 +96,8 @@ def _handle_post_tool_use_failure(data: dict) -> None:
     append_event(DATA_FILE, event)
 
 
-_SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][\w\-]*")
+# 使える文字を列挙しないのは、`/my.skill` のような名前まで落とさないため。名前に現れない 2 つ目の `/` でパスと見分ける。
+_SLASH_COMMAND_RE = re.compile(r"/[A-Za-z0-9][^/]*")
 
 # submit と expansion の間に別 session の Stop が assistant_usage をまとめて追記する。
 # 16 KiB では足りない (実データの 1 回分は最大約 270 KB)。
@@ -166,7 +167,7 @@ def _handle_user_prompt_submit(data: dict) -> None:
     else:
         stripped = prompt.lstrip()
         token = stripped.split()[0] if stripped.split() else ""
-        if not _SLASH_COMMAND_RE.match(token):
+        if not _SLASH_COMMAND_RE.fullmatch(token):
             return
         command = token
     if command in BUILTIN_COMMANDS:

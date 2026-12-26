@@ -167,15 +167,31 @@ dispatch table) も `docs/transcript-format.md` に集約。
 
 ### `assistant_usage` 注意 (Issue #99 / v0.8.0〜)
 
-- **dedup key**: live hook は `(session_id, message_id)` の pair、rescan は `message_id` で **first wins**。
-  rescan が session を見ないのは、fork 先の transcript に写された message を二重に数えないため。rescan 二重実行 /
+- **同じ message の行が複数ある場合** (Issue #162): transcript には同じ `message.id` の行が複数書かれ、最初の行が
+  書きかけの usage (`output_tokens` が 1 などの小さい値、`speed` なし) のことがある。1 つの transcript の中では、usage を読めた**最後の行**の値を使う。
+  `timestamp` と記録の順序は、usage を読めた**最初の行**のもの。usage の無い行や不正な行では置き換えない。
+  live hook と rescan で共通。
+  - **既知の制約**: 記録の時点で書きかけの行しか無ければ、待たずにその値で記録する。`usage.jsonl` は追記のみなので、
+    後から確定した行が書かれても更新しない (`--overwrite` を付けない rescan でも補正されない)。出力 token と cost が少なく残る
+- **dedup key**: 記録済みの event に対しては、live hook も rescan も `message_id` で **first wins** (先に記録した方が残る)。session を見ないのは、
+  fork 先の transcript に写された message を二重に数えないため。rescan 二重実行 /
   hook 再発火 / main + subagent 経路で同 `message_id` を二重観測しても 1 件に
   集約する idempotent 保証。live hook (`hooks/record_assistant_usage.py`) と
   rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema を使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
   Stop と SessionEnd の hook は重なりうるため、live hook は追記の直前に排他 lock を取り、
   最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。rescan も同じ手順を取る。
-- **fork した session (既知の制約)**: live hook は、fork 先の transcript に写された fork 元の message も
-  fork 先の session の分として記録する。そのため fork 前の token が、両方の session に計上される。
+- **main と subagent の transcript に同じ message がある場合 (既知の制約)**: live hook は常に main の値を、rescan は
+  `timestamp` (usage を読めた最初の行の時刻) が早い方の値を記録する。同時刻なら main の値になる。そのため、
+  subagent 側の方が早く、かつ usage の値も違う場合に、両者の token と cost が一致しない (値が同じなら、
+  違うのは `source` と `timestamp` だけ)。手元の transcript (2026-12-26) に、
+  両方に現れる message は無い。
+- **fork した session** (Issue #158): fork 先の transcript に写された fork 元の message は、`usage.jsonl` に
+  記録があれば、fork 先では記録しない。どの session にも記録が無ければ (プラグイン導入前など)、
+  先に hook が動いた session の分として 1 回だけ記録する。
+- **archive 済みの session の fork (既知の制約)**: live hook は、Stop を遅くしないため archive を確認しない。
+  archive に移った session を fork すると、fork 前の message が fork 先の session の分としてもう一度記録され、
+  archive を含む集計 (`--include-archive`) では二重に計上されうる。rescan は archive も確認する。
+- 本対応より前に二重に記録された event は補正しない。
 - **transcript ↔ event field の key 名マッピング** (intentional な改名):
 
   | transcript の `message.usage.*` | event field |
@@ -233,6 +249,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
   SessionEnd が発火せずに終わった session や、SessionEnd より後に書かれた分は rescan で補う。
 - **drop 条件 (silent skip)**:
   - `message_id` 欠損 → drop。dedup key を作れないため
+  - token の値が整数でない → その行を drop。欠損と `null` だけは `0` として読む。
+    小数、数字の文字列、空文字、`false` なども整数とみなさない
   - timestamp parse 失敗 / 空 → drop
   - naive datetime も UTC として扱わず drop (= 既存
     `analyzer.subagent._week_start_iso` の safety belt 規律とは別。本 event は

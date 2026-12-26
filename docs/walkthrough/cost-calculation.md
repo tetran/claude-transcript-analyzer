@@ -58,7 +58,7 @@ hooks/record_assistant_usage.py
 
 | ファイル | 役割 |
 |---|---|
-| `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で main / per-subagent transcript から `(model, tokens, message_id)` を抽出して `assistant_usage` イベントとして追加。`(session_id, message_id)` で重複は先勝ち |
+| `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で main / per-subagent transcript から `(model, tokens, message_id)` を抽出して `assistant_usage` イベントとして追加。同じ message の行が複数あれば最後の行の usage を使い、記録済みの `message_id` とは先勝ち |
 | `analyzer/cost.py` | 価格表 (`MODEL_PRICING` / `LONG_PROMPT_PRICING` / `FAST_MODE_PRICING`) + 1 件 cost (`calculate_message_cost` / `calculate_event_cost`) + session cost (`calculate_session_cost`) + session 行を組み立て (`aggregate_session_breakdown`)。|
 | `dashboard/server.py` | `build_dashboard_data` から `aggregate_session_breakdown` を呼んで `/api/data` の `session_breakdown` 配列を返す |
 
@@ -130,7 +130,7 @@ for line in open('docs/walkthrough/fixtures/cost-sample.jsonl'):
 - `model` — assistant message を生成したモデル ID。**`/model` 切替があれば session 内でも値が変わる**のでメッセージ単位で記録する必要がある
 - `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_creation_tokens` — Anthropic の課金 4 軸。transcript 上は `cache_read_input_tokens` / `cache_creation_input_tokens` だが、hookでは `_input_tokens` サフィックスを `_tokens` に統一して保存している (`docs/spec/usage-jsonl-events.md` § assistant_usage の対応表)
 - `cache_creation_1h_tokens` — `cache_creation_tokens` (5m + 1h の合計) のうち 1h TTL 分。上の例は、この field の導入前 (Issue #139 より前) に記録されたイベントなので持っていない
-- `message_id` — `(session_id, message_id)` のペア (rescan は `message_id`) で重複は先勝ちで保存。rescan 二重実行 / hook 再発火 / main + subagent 二重観測でも 1 件に集約する冪等性保証のためのキー
+- `message_id` — 記録済みのイベントとは、このキーで先勝ち (session は見ない)。1 つの transcript の中で同じ message の行が複数あれば、最後の行の usage を使う。rescan 二重実行 / hook 再発火 / main + subagent 二重観測 / fork 先に写された履歴でも 1 件に集約する冪等性保証のためのキー
 - `service_tier` — `priority` / `standard` 等の値をそのまま使用。欠損時は `null`。Sessions ページの `service_tier_breakdown` の入力
 - `speed` — `standard` / `fast`。`fast` なら fast mode の単価を使う。上の例は、この field の導入前 (Issue #151 より前) に記録されたイベントなので持っていない
 - `source` — `"main"` (メイン session transcript) / `"subagent"` (`<session>/subagents/agent-*.jsonl`) の 2 値。Issue #93 の `subagent_type == ""` フィルタを通った type あり呼び出しのみ subagent 経路に入る。
@@ -393,7 +393,7 @@ print(json.dumps(rows, ensure_ascii=False, indent=2))"
 
 - `models` は session 内 `/model` 切替もメッセージ単位で計算される (demo-app session が opus + haiku の両 key を持つ)
 - `service_tier_breakdown` は **欠損 / null を除外**、値が存在する場合のみ集計
-- `ended_at` / `duration_seconds` は `session_end` 不在で両方とも `null` (= UI 側「進行中」pill の表示条件)
+- `ended_at` / `duration_seconds` は、`session_end` が無いか、終了後に再開してまだ終了していなければ両方とも `null` (= UI 側「進行中」pill の表示条件)
 - 並び順は `started_at` 降順 (最新 session が先頭)。10:00 開始の demo-app session が、08:25 開始の gh-extensions session より先に来ている
 
 `aggregate_session_breakdown(events, period_events=...)` へ引数を2つ渡しているのは表示期間（7d/30d/90d）を跨ぐ session を適切に表示させるための工夫です: `session_start` / `session_end` は全期間のイベントから、content (= cost / token / models / service_tier / skill_count) は選択期間内のイベントから、別々に取ります。これで `session_start` が期間開始日より前にあっても、期間内に `assistant_usage` がある session は cost / token を期間内限定で合算した状態で表示されます。詳しい契約は `docs/spec/dashboard-api.md` §session_breakdown 参照。

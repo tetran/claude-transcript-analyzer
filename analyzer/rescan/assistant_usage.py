@@ -15,9 +15,11 @@ background subagent や書き込みが遅れた transcript の末尾がまだ読
 続きを拾うが、最後の Stop より後の分は SessionEnd でしか拾えない。
 
 dedup:
-- `(session_id, message_id)` first-wins。既存 `usage.jsonl` を line scan して
-  set 化、新規分のみ append。同 message_id を main / subagent 経路で二重観測
-  しても 1 件に収束。
+- 1 つの transcript の中で同じ message の行が複数あれば、usage を読めた最後の行を使う。
+  先の行は書きかけのことがある (Issue #162)。
+- 記録済みの event に対しては `message_id` first-wins。既存 `usage.jsonl` を line scan
+  して set 化、新規分のみ append。main / subagent 経路の二重観測も、fork 先の transcript に写された
+  fork 元の message も、1 件に収束する (Issue #158)。
 - Stop と SessionEnd は重なりうるので、最後の確認と追記は 1 つの排他 lock の中で行う。
 
 silent contract: Stop hook をブロックしないため、parse error / IO error は
@@ -67,6 +69,29 @@ def _parse_iso(ts: str) -> datetime | None:
     return dt
 
 
+def _token_count(value: object) -> int:
+    if value is None:
+        return 0
+    # bool は int の subclass なので type で比較する
+    if type(value) is not int:
+        raise TypeError(f"not an integer: {value!r}")
+    return value
+
+
+def _token_counts(usage: dict) -> dict[str, int] | None:
+    """token 数を event field の名前で返す。欠損と null は 0、整数でない値があれば None。"""
+    try:
+        return {
+            "input_tokens": _token_count(usage.get("input_tokens")),
+            "output_tokens": _token_count(usage.get("output_tokens")),
+            # transcript の `_input_tokens` サフィックスを event field では `_tokens` に統一
+            "cache_read_tokens": _token_count(usage.get("cache_read_input_tokens")),
+            "cache_creation_tokens": _token_count(usage.get("cache_creation_input_tokens")),
+        }
+    except TypeError:
+        return None
+
+
 def _cache_creation_1h_tokens(usage: dict) -> int | None:
     """`cache_creation` 内訳から 1h TTL 分の cache write token を取り出す。
 
@@ -96,14 +121,19 @@ def _extract_assistant_usage(
     source: str,
     on_unreadable: Callable[[Path, Exception], None] = lambda path, error: None,
 ) -> Iterator[dict]:
-    """transcript の各 line から assistant_usage event 候補を yield する。
+    """transcript から assistant_usage event 候補を、message ごとに 1 件 yield する。
+
+    同じ message の行が複数あれば、usage を読めた最後の行の値を使う。timestamp と順序は、usage を
+    読めた最初の行のもの。
 
     skip 規律:
     - JSON parse 失敗 → skip
     - `message.role != "assistant"` → skip
     - `message.usage` 欠損 → skip
+    - token の値が整数でない (欠損と null は除く) → skip
     - `message.id` 欠損 → skip (dedup key を作れない)
     - timestamp parse 失敗 / naive → skip
+    - 2 行目以降で `output_tokens` が整数でない → skip (読めた usage を残す)
     """
     try:
         # 書き込み途中の transcript は末尾が文字の途中で切れることがある。strict だと
@@ -112,6 +142,7 @@ def _extract_assistant_usage(
     except OSError as e:
         on_unreadable(transcript_path, e)
         return
+    events: dict[str, dict] = {}
     for line in text.splitlines():
         line = line.strip()
         if not line:
@@ -126,25 +157,27 @@ def _extract_assistant_usage(
         usage = msg.get("usage")
         if not isinstance(usage, dict):
             continue
+        token_counts = _token_counts(usage)
+        if token_counts is None:
+            continue
         msg_id = msg.get("id") or ""
         if not msg_id:
             continue
         dt = _parse_iso(rec.get("timestamp", ""))
         if dt is None:
             continue
-        ts_iso = dt.astimezone(timezone.utc).isoformat()
+        earlier = events.get(msg_id)
+        if earlier and type(usage.get("output_tokens")) is not int:
+            continue
+        ts_iso = earlier["timestamp"] if earlier else dt.astimezone(timezone.utc).isoformat()
 
-        ev = {
+        events[msg_id] = {
             "event_type": "assistant_usage",
             "project": project,
             "session_id": session_id,
             "timestamp": ts_iso,
             "model": msg.get("model", "") or "",
-            "input_tokens": int(usage.get("input_tokens") or 0),
-            "output_tokens": int(usage.get("output_tokens") or 0),
-            # transcript の `_input_tokens` サフィックスを event field では `_tokens` に統一
-            "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
-            "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
+            **token_counts,
             # cache_creation_tokens (5m + 1h の合計) のうち 1h TTL 分
             "cache_creation_1h_tokens": _cache_creation_1h_tokens(usage),
             "message_id": msg_id,
@@ -153,11 +186,12 @@ def _extract_assistant_usage(
             "speed": _speed(usage),
             "source": source,
         }
-        yield ev
+    yield from events.values()
 
 
-def _message_key(ev: dict) -> tuple[str, str]:
-    return (ev.get("session_id") or "", ev.get("message_id") or "")
+def _message_key(ev: dict) -> str:
+    # session_id を含めない: fork で写された message は、session_id だけが変わる
+    return ev.get("message_id") or ""
 
 
 _USAGE_EVENT_TYPES = frozenset({"assistant_usage"})
@@ -169,9 +203,9 @@ _AGENT_ID_EVENT_TYPES = frozenset(
 )
 
 
-def _message_keys(lines: list[bytes]) -> set[tuple[str, str]]:
+def _message_keys(lines: list[bytes]) -> set[str]:
     return {
-        key for key in map(_message_key, parse_events(lines, _USAGE_EVENT_TYPES)) if all(key)
+        key for key in map(_message_key, parse_events(lines, _USAGE_EVENT_TYPES)) if key
     }
 
 
@@ -190,7 +224,7 @@ def _valid_agent_ids(lines: list[bytes], session_id: str) -> set[str]:
 class _Snapshot(NamedTuple):
     """ある時点の usage.jsonl から読み取った状態と、読み終えた位置。"""
 
-    message_keys: set[tuple[str, str]]
+    message_keys: set[str]
     valid_agent_ids: set[str]
     position: Position
 
@@ -200,7 +234,7 @@ def _read_snapshot(data_file: Path, session_id: str) -> _Snapshot:
     return _Snapshot(_message_keys(lines), _valid_agent_ids(lines, session_id), position)
 
 
-def _message_keys_added_since(data_file: Path, snapshot: _Snapshot) -> set[tuple[str, str]]:
+def _message_keys_added_since(data_file: Path, snapshot: _Snapshot) -> set[str]:
     """snapshot より後に記録された message の key。追記と同じ排他 lock の中で呼ぶ。"""
     return _message_keys(read_later_lines(data_file, snapshot.position).lines)
 
@@ -253,7 +287,7 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
             project=project,
             source="main",
         ):
-            key = (ev["session_id"], ev["message_id"])
+            key = _message_key(ev)
             if key in existing_keys:
                 continue
             existing_keys.add(key)  # 同 transcript 内重複 + main↔subagent 二重観測の dedup
@@ -273,7 +307,7 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
                 project=project,
                 source="subagent",
             ):
-                key = (ev["session_id"], ev["message_id"])
+                key = _message_key(ev)
                 if key in existing_keys:
                     continue
                 existing_keys.add(key)
