@@ -45,7 +45,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 7e5fb7a0a7ff: v0.8.7 release / footer bump
 # - 856cf525d442: Issue #98 Skill 同時利用マトリクスの手動起動トグル
 # - b465a73e83da: Issue #126 期間の既定を 30d に変更、静的 export で期間トグルを隠す
-EXPECTED_TEMPLATE_SHA256 = "b465a73e83dae0e779ea5c047b8e9358ffbc22c6e56cd22d621bf39df9da3d70"
+# - 10c95547d2c6: Issue #179 データの無い期間の日別利用件数
+EXPECTED_TEMPLATE_SHA256 = "10c95547d2c64378b0f80edd9917e05c7162d86c42604267f676416cbbe14896"
 
 
 def _load_dashboard_module(tmp_path: Path):
