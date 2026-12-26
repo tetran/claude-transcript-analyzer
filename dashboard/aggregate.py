@@ -265,8 +265,8 @@ def aggregate_skill_cooccurrence(events: list[dict], top_n: int = 100) -> list[d
     """同一 session 内の skill pair を集計し top_n 件返す (Issue #59 / B1)。
 
     入力 events は **未 filter** (build_dashboard_data からは raw events を渡す)。
-    内部で `skill_tool` / `user_slash_command` のみに絞り、subagent は除外
-    (= aggregate_skills と同じ filter 慣習)。
+    内部で `skill_tool` のみに絞る。手動起動 (`user_slash_command`) と subagent は
+    除外する (手動起動も数える aggregate_skills とは対象が異なる / Issue #98)。
 
     挙動:
       - session_id ごとに skill 名を unique 集合化 (空 session_id / 空 skill は skip)
@@ -283,7 +283,7 @@ def aggregate_skill_cooccurrence(events: list[dict], top_n: int = 100) -> list[d
     """
     sessions: dict[str, set[str]] = {}
     for ev in events:
-        if ev.get("event_type") not in ("skill_tool", "user_slash_command"):
+        if ev.get("event_type") != "skill_tool":
             continue
         session_id = ev.get("session_id", "")
         if not session_id:

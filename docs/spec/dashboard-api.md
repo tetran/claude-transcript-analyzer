@@ -266,7 +266,7 @@ option (2) への移行を検討する。
 
 ## `skill_cooccurrence` (Issue #59, v0.7.0〜)
 
-同一 session 内で一緒に使われた skill / slash command のペア。Patterns ページの
+同一 session 内で LLM が起動した skill のペア。Patterns ページの
 スキル共起マトリクス table で描画される (B1)。
 
 ### 形
@@ -289,8 +289,9 @@ option (2) への移行を検討する。
 
 ### 集計仕様
 
-- 対象 event_type: `skill_tool` / `user_slash_command` のみ (= `aggregate_skills`
-  と同じ filter 慣習、subagent は対象外)
+- 対象 event_type: `skill_tool` のみ。手動起動 (`user_slash_command`) と subagent は
+  対象外 (Issue #98)。手動起動も数える `skill_ranking` / `project_skill_matrix` とは
+  対象が異なる
 - `session_id` ごとに skill 名を unique 集合化 (空 session_id / 空 skill は skip)
 - `itertools.combinations(sorted(skills), 2)` で 2-pair 列挙 (self-pair は性質上
   自然に除外される)

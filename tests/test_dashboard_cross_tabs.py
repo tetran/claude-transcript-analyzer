@@ -7,8 +7,8 @@ B1: `aggregate_skill_cooccurrence(events, top_n=100)` — 同一 session 内の 
 B2: `aggregate_project_skill_matrix(events, top_projects=10, top_skills=10)` —
   project (top 10) × skill (top 10) の dense 2D matrix + covered_count + total_count を返す。
 
-両 aggregator とも `aggregate_skills` と同じ filter 慣習で raw events を受け取り、
-内部で `skill_tool` / `user_slash_command` のみに絞る (subagent は対象外)。
+両 aggregator とも raw events を受け取り、内部で B1 は `skill_tool` のみ、
+B2 は `skill_tool` / `user_slash_command` のみに絞る (どちらも subagent は対象外)。
 
 詳細は `docs/plans/archive/issue-59-cross-tab-viz.md` を参照。
 """
@@ -115,12 +115,15 @@ class TestAggregateSkillCooccurrence:
         events = [_skill("a", "s1") for _ in range(5)]
         assert mod.aggregate_skill_cooccurrence(events) == []
 
-    def test_user_slash_command_counted(self, tmp_path):
-        # skill_tool 1 件 + user_slash_command 1 件 → 1 pair (両 event_type が拾われる)
+    def test_user_slash_command_excluded(self, tmp_path):
+        # 手動起動した skill は、LLM が起動した skill とも手動起動どうしでも pair にならない
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
-        events = [_skill("a", "s1"), _slash("/b", "s1")]
+        events = [
+            _skill("a", "s1"), _skill("b", "s1"),
+            _slash("/c", "s1"), _slash("/d", "s1"),
+        ]
         assert mod.aggregate_skill_cooccurrence(events) == [
-            {"pair": ["/b", "a"], "count": 1},
+            {"pair": ["a", "b"], "count": 1},
         ]
 
     def test_subagent_excluded(self, tmp_path):
@@ -503,3 +506,12 @@ class TestBuildDashboardDataIncludesCrossTabs:
         # skill_ranking 側に subagent が混入していない (regression guard)
         skill_names = [item["name"] for item in data["skill_ranking"]]
         assert "Explore" not in skill_names
+
+    def test_user_slash_command_excluded_only_from_cooccurrence(self, tmp_path):
+        # 手動起動分を除くのは skill_cooccurrence だけで、他の skill 集計には残る
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        events = [_skill("a", "s1"), _slash("/b", "s1")]
+        data = mod.build_dashboard_data(events)
+        assert data["skill_cooccurrence"] == []
+        assert {item["name"] for item in data["skill_ranking"]} == {"a", "/b"}
+        assert set(data["project_skill_matrix"]["skills"]) == {"a", "/b"}
