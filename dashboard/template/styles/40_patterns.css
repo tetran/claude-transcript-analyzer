@@ -1,3 +1,9 @@
+  /* visibility: hidden では閉じた popup もページの幅に数えられ、狭い画面で横に
+     はみ出すため、閉じている間は配置から外す (Issue #180)。 */
+  @media (max-width: 720px) {
+    section[data-page="patterns"] .help-host:not(:hover) > .help-pop:not([data-open="true"]) { display: none; }
+  }
+
   /* ---------- hourly heatmap (Issue #58) ---------- */
   /* 7 weekday rows × 24 hour cols + 1 列の row label。ヘッダ軸 (00..23) は contents 子。 */
   .heatmap {
@@ -9,9 +15,9 @@
     font-size: 10.5px;
   }
   /* cell の最小幅 (24 列) が panel に収まらない幅では、ページではなく panel の中で
-     スクロールする (Issue #180)。広い画面にも付けると、端の cell の outline が切れる。 */
+     スクロールする (Issue #180)。 */
   @media (max-width: 720px) {
-    .heatmap { overflow-x: auto; padding: 0 3px 3px 0; }
+    .heatmap { overflow-x: auto; }
   }
   .heatmap-col-axis {
     display: contents;
@@ -40,6 +46,11 @@
   .heatmap-cell:focus-visible {
     outline: 2px solid var(--peri);
     outline-offset: 1px;
+  }
+  /* スクロール領域の端に揃った cell でも outline が切れないよう、内側に描く。 */
+  @media (max-width: 720px) {
+    .heatmap-cell:hover,
+    .heatmap-cell:focus-visible { outline-offset: -2px; }
   }
   .heatmap-legend {
     display: flex;
