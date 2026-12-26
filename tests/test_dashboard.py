@@ -1114,6 +1114,7 @@ _DASHBOARD_DATA_SCHEMA = {
     "project_breakdown": list,
     "hourly_heatmap": dict,
     "skill_cooccurrence": list,
+    "skill_cooccurrence_llm_only": list,
     "project_skill_matrix": dict,
     "subagent_failure_trend": list,
     "compact_density": dict,

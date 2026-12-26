@@ -107,6 +107,15 @@ class TestPatternsCrossTabsDOM:
         assert ">sessions<" in template or "'sessions'" in template
         assert 'co-occurrences' not in template
 
+    def test_cooccurrence_help_states_both_scopes(self):
+        # Issue #98: 既定は手動起動分も数え、トグルで Skill ツールの呼び出しだけに絞れる
+        template = _load_template()
+        body = re.search(r'id="hp-cooc".*?<span class="pop-body">(.*?)</span>', template, re.S).group(1)
+        assert "一緒に使われた skill / slash command のペア" in body
+        assert "「手動起動を除く」" in body
+        assert "LLM が <code>Skill</code> ツールで呼び出した分だけ" in body
+        assert "subagent は対象外" in body
+
     def test_projskill_sub_label_includes_covered_count(self):
         # Proposal 2 反映: sub label に covered/total のカバー率が組まれている
         template = _load_template()

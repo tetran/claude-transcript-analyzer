@@ -47,11 +47,13 @@
     align-items: center;
     justify-content: flex-end;
   }
-  .period-toggle {
+  .period-toggle,
+  .cooc-toggle {
     display: inline-flex;
     gap: 4px;
   }
-  .period-toggle button {
+  .period-toggle button,
+  .cooc-toggle button {
     padding: 4px 10px;
     font-size: 12px;
     font-weight: 500;
@@ -62,16 +64,19 @@
     cursor: pointer;
     transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
   }
-  .period-toggle button:hover {
+  .period-toggle button:hover,
+  .cooc-toggle button:hover {
     color: var(--ink);
     background: var(--bg-panel);
   }
-  .period-toggle button[aria-pressed="true"] {
+  .period-toggle button[aria-pressed="true"],
+  .cooc-toggle button[aria-pressed="true"] {
     color: var(--mint);
     background: var(--bg-panel);
     border-color: var(--mint);
   }
-  .period-toggle button:focus-visible {
+  .period-toggle button:focus-visible,
+  .cooc-toggle button:focus-visible {
     outline: 2px solid var(--peri);
     outline-offset: 2px;
   }

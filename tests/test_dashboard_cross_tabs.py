@@ -9,6 +9,7 @@ B2: `aggregate_project_skill_matrix(events, top_projects=10, top_skills=10)` —
 
 両 aggregator とも `aggregate_skills` と同じ filter 慣習で raw events を受け取り、
 内部で `skill_tool` / `user_slash_command` のみに絞る (subagent は対象外)。
+B1 は `include_manual=False` で手動起動 (`user_slash_command`) も除ける (Issue #98)。
 
 詳細は `docs/plans/archive/issue-59-cross-tab-viz.md` を参照。
 """
@@ -121,6 +122,17 @@ class TestAggregateSkillCooccurrence:
         events = [_skill("a", "s1"), _slash("/b", "s1")]
         assert mod.aggregate_skill_cooccurrence(events) == [
             {"pair": ["/b", "a"], "count": 1},
+        ]
+
+    def test_user_slash_command_excluded_without_manual(self, tmp_path):
+        # 手動起動した skill は、Skill ツールで呼び出した skill とも手動起動どうしでも pair にならない
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        events = [
+            _skill("a", "s1"), _skill("b", "s1"),
+            _slash("/c", "s1"), _slash("/d", "s1"),
+        ]
+        assert mod.aggregate_skill_cooccurrence(events, include_manual=False) == [
+            {"pair": ["a", "b"], "count": 1},
         ]
 
     def test_subagent_excluded(self, tmp_path):
@@ -491,8 +503,8 @@ class TestBuildDashboardDataIncludesCrossTabs:
             "covered_count": 0, "total_count": 0,
         }
 
-    def test_skill_cooccurrence_consistent_with_skill_ranking_filter(self, tmp_path):
-        # subagent 混入なしの確認 — skill_ranking が pickup する skill のみが pair 候補
+    def test_subagent_excluded_from_cooccurrence_and_skill_ranking(self, tmp_path):
+        # skill_cooccurrence と skill_ranking はどちらも subagent を除外する
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
         events = [
             _skill("a", "s1"), _skill("b", "s1"),
@@ -503,3 +515,30 @@ class TestBuildDashboardDataIncludesCrossTabs:
         # skill_ranking 側に subagent が混入していない (regression guard)
         skill_names = [item["name"] for item in data["skill_ranking"]]
         assert "Explore" not in skill_names
+
+    def test_skill_cooccurrence_llm_only_key_present(self, tmp_path):
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        assert mod.build_dashboard_data([])["skill_cooccurrence_llm_only"] == []
+
+    def test_user_slash_command_excluded_only_from_llm_only_cooccurrence(self, tmp_path):
+        # 手動起動分を除くのは skill_cooccurrence_llm_only だけで、他の skill 集計には残る
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        events = [_skill("a", "s1"), _slash("/b", "s1")]
+        data = mod.build_dashboard_data(events)
+        assert data["skill_cooccurrence_llm_only"] == []
+        assert data["skill_cooccurrence"] == [{"pair": ["/b", "a"], "count": 1}]
+        assert {item["name"] for item in data["skill_ranking"]} == {"a", "/b"}
+        assert set(data["project_skill_matrix"]["skills"]) == {"a", "/b"}
+
+    def test_llm_only_top_100_is_cut_after_excluding_manual(self, tmp_path):
+        # 上位 100 pair を手動起動分が占めても、Skill ツールどうしの pair が欠けない
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        manual = [
+            _slash(f"/m{i}", session_id)
+            for session_id in ("s1", "s2") for i in range(20)  # C(20, 2) = 190 pair / count=2
+        ]
+        events = manual + [_skill("a", "s3"), _skill("b", "s3")]
+        data = mod.build_dashboard_data(events)
+        assert len(data["skill_cooccurrence"]) == 100
+        assert {"pair": ["a", "b"], "count": 1} not in data["skill_cooccurrence"]
+        assert data["skill_cooccurrence_llm_only"] == [{"pair": ["a", "b"], "count": 1}]

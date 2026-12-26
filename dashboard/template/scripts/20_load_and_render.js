@@ -254,7 +254,7 @@
   renderHourlyHeatmap(data.hourly_heatmap, __periodBadge);
 
   // ---- skill cooccurrence (Issue #59 / B1) ----
-  renderSkillCooccurrence(data.skill_cooccurrence, __periodBadge);
+  renderSkillCooccurrence(data.skill_cooccurrence, data.skill_cooccurrence_llm_only, __periodBadge);
 
   // ---- project × skill heatmap (Issue #59 / B2) ----
   renderProjectSkillMatrix(data.project_skill_matrix, __periodBadge);

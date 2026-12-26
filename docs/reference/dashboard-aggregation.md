@@ -197,13 +197,13 @@ def test_skill_kinds_total_matches_aggregate_skills_when_below_cap(self):
 
 ## §4. Period filter — field 分類・3-stage 包含 filter・wall-clock 注入
 
-`/api/data` に period toggle (例: 7d / 30d / all) を入れるとき、`build_dashboard_data` の ~20 field を **「filter していい / だめ / N/A」の3群に分類** してから入れる (Issue #85)。pre-filter and hope は silent under-counting を生む。
+`/api/data` に period toggle (例: 7d / 30d / all) を入れるとき、`build_dashboard_data` の全 field を **「filter していい / だめ / N/A」の3群に分類** してから入れる (Issue #85)。pre-filter and hope は silent under-counting を生む。
 
-### 20-field 分類マップ
+### 23-field 分類マップ
 
 | 群 | field | 判定基準 |
 |---|---|---|
-| **Period-applicable (12)** — KPI / Overview / Patterns / Sessions | `total_events`, `skill_kinds_total`, `subagent_kinds_total`, `project_total` (KPI) / `skill_ranking`, `subagent_ranking`, `daily_trend`, `project_breakdown` (Overview) / `hourly_heatmap`, `skill_cooccurrence`, `project_skill_matrix` (Patterns) / `session_stats` (Sessions, Issue #114) | usage event の集約で、窓を狭めても意味が壊れない |
+| **Period-applicable (15)** — KPI / Overview / Patterns / Sessions | `total_events`, `skill_kinds_total`, `subagent_kinds_total`, `project_total` (KPI) / `skill_ranking`, `subagent_ranking`, `daily_trend`, `project_breakdown`, `model_distribution` (Overview) / `hourly_heatmap`, `skill_cooccurrence`, `skill_cooccurrence_llm_only`, `project_skill_matrix` (Patterns) / `session_stats` (Issue #114), `session_breakdown` (Sessions) | usage event の集約で、窓を狭めても意味が壊れない |
 | **Full-period (5)** — Quality / Surface | `subagent_failure_trend` (週バケッ: 7d だと 1 bucket になり trend として無意味) / `compact_density` (Quality) / `skill_invocation_breakdown`, `skill_lifecycle` (`first_seen`/`last_seen` は lifetime 必須), `skill_hibernating` (Surface) | 観測窓不変。filter すると意味が壊れる |
 | **Filtering-N/A (3)** — metadata | `last_updated`, `health_alerts`, `period_applied` (echo 用追加 field) | response metadata、filter とは独立 |
 

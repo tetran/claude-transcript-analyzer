@@ -119,7 +119,7 @@ cat ~/.claude/transcript-analyzer/server.json
 
 #### Patterns — 利用パターン
 
-時間帯ヒートマップ（曜日 × 時間帯） + スキル共起マトリクス（同セッション内の skill ペア）+
+時間帯ヒートマップ（曜日 × 時間帯） + スキル共起マトリクス（同セッション内の skill ペア。手動起動分を除く表示に切り替え可）+
 プロジェクト × スキル ヒートマップ。"いつ" / "誰と一緒に" / "どこで" 使われているかを可視化する。
 
 ![Patterns tab](docs/assets/screenshots/02-patterns.png)

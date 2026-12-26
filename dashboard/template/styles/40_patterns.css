@@ -55,6 +55,8 @@
   .data-tip[data-kind="heatmap"] { border-left-color: var(--mint); }
 
   /* ---------- skill cooccurrence (Issue #59 / B1) ---------- */
+  /* ボタンの見た目は 30_pages.css で期間トグルと共有する (Issue #98)。 */
+  .cooc-toggle { margin-bottom: 8px; }
   .cooc-table {
     width: 100%;
     border-collapse: collapse;
