@@ -286,7 +286,7 @@ per-subagent transcript の収集は **Issue #93 で確定した `subagent_type 
 
 ### dedup の二重観測対応
 
-`message_id` first-wins dedup は、main + subagent 経路で同 message_id を二重観測した場合にも 1 件に集約する idempotent 保証として機能する (§6 の規律をそのまま延長)。
+記録済みの event に対する `message_id` first-wins dedup は、main + subagent 経路で同 message_id を二重観測した場合にも 1 件に集約する idempotent 保証として機能する (§6 の規律をそのまま延長)。
 
 ### 価格表 pin の出典
 
