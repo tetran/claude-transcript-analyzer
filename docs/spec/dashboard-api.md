@@ -850,10 +850,17 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 - `model` が `<synthetic>` の `assistant_usage` は、`models` / `tokens` / `estimated_cost_usd` /
   `service_tier_breakdown` のどれにも入れない (Issue #149、`analyzer.cost.is_model_usage()`)。
   以下、本節の `assistant_usage` は `<synthetic>` を除いたものを指す
-- `started_at`: `session_start.timestamp` (ISO 8601 UTC `+00:00`)。`session_start`
+- `started_at`: 最初の `session_start` の `timestamp` (ISO 8601 UTC `+00:00`)。`session_start`
   を持たない orphan session は配列に含めない
-- `ended_at` / `duration_seconds`: `session_end` 不在の active session では
-  両方とも `null` (= UI 側「進行中」pill の trigger)
+- `ended_at`: 最後の `session_end` の `timestamp`。`session_end` が無いか、最後の `session_end` より後に
+  `session_start` がある active session では `null` (= UI 側「進行中」pill の trigger)
+- `duration_seconds`: session を開いていた区間 (`session_start` から次の `session_end` まで) の合計。
+  終了から再開までの時間は含まないので、`ended_at - started_at` とは一致しないことがある (Issue #160)。
+  - 1 つの区間の中で `session_start` が複数回届いたら (compact や、終了の記録が無いままの resume)、
+    最初のものを区間の開始とする
+  - `ended_at` が `null` なら `null`。有効な区間が 1 つも無い場合も `null`
+- 以上の前後関係は、記録順ではなく `timestamp` の時刻で判定する。同時刻なら開始を先、終了を後とみなす。`timestamp` が不正な
+  `session_start` / `session_end` は判定に使わない
 - `models`: `{model_name: assistant_usage event 数}`。1 session 内の `/model`
   切替も per-message 単位で正しく count される。key は raw model 名のままで、UI は family で
   表示する (`fable` は Mythos を含む)
@@ -907,8 +914,8 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
 
 ### Active session の disposition
 
-`session_end` 不在 = "進行中"。`ended_at = null` / `duration_seconds = null` で
-返す。timeout (X 時間経過で自動 close 扱い等) は本仕様 scope 外、将来 issue。
+`session_end` 不在、または終了後に再開してまだ終了していない = "進行中"。`ended_at = null` /
+`duration_seconds = null` で返す。timeout (X 時間経過で自動 close 扱い等) は本仕様 scope 外、将来 issue。
 
 ### empty session の除外 (Issue #109 / v0.8.0〜)
 

@@ -107,7 +107,7 @@ model ごとの cache 倍率を fast の input 単価に掛けた値を持つ。
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
 from analyzer.subagent import session_subagent_counts
@@ -396,13 +396,50 @@ def calculate_session_cost(events_for_session: list[dict]) -> float:
     return round(total, 4)
 
 
-def _parse_iso(ts: str) -> datetime | None:
-    if not ts:
+def _parse_iso(ts: object) -> datetime | None:
+    """timezone の無い値は UTC とみなす。混ざっていても比較と引き算ができるようにするため。"""
+    if not isinstance(ts, str):
         return None
     try:
-        return datetime.fromisoformat(ts)
+        dt = datetime.fromisoformat(ts)
     except ValueError:
         return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _boundaries_in_time_order(events: list[dict]) -> list[tuple[datetime, dict]]:
+    """`session_start` / `session_end` を時刻順に並べる。timestamp が不正なものは除く。
+
+    同時刻なら開始を先にする。記録順に任せると、終了済みか進行中かが記録順で変わるため。
+    """
+    timed = [
+        (at, ev)
+        for ev in events
+        if ev.get("event_type") in ("session_start", "session_end")
+        and (at := _parse_iso(ev.get("timestamp"))) is not None
+    ]
+    return sorted(timed, key=lambda b: (b[0], b[1]["event_type"] == "session_end"))
+
+
+def _end_and_duration(boundaries: list[tuple[datetime, dict]]) -> tuple[str | None, float | None]:
+    """時刻順の boundaries から `(ended_at, duration_seconds)` を求める (Issue #160)。
+
+    最後が `session_start` なら進行中とみなし、どちらも None。所要時間は session を開いていた
+    区間の合計で、終了から再開までの時間を含まない。
+    """
+    if not boundaries or boundaries[-1][1]["event_type"] == "session_start":
+        return None, None
+    open_intervals: list[timedelta] = []
+    opened_at: datetime | None = None
+    for at, ev in boundaries:
+        if ev["event_type"] == "session_start":
+            # compact や、終了の記録が無いままの resume でも発火するので、区間の途中の分は無視する
+            opened_at = opened_at or at
+        elif opened_at is not None:
+            open_intervals.append(at - opened_at)
+            opened_at = None
+    duration = sum(open_intervals, timedelta()).total_seconds() if open_intervals else None
+    return boundaries[-1][1]["timestamp"], duration
 
 
 def _build_session_row(
@@ -428,23 +465,21 @@ def _build_session_row(
     starts = [e for e in boundary_evs if e.get("event_type") == "session_start"]
     if not starts:
         return None
-    ends = [e for e in boundary_evs if e.get("event_type") == "session_end"]
     usage_evs = [e for e in content_evs if is_model_usage(e)]
     skill_evs = [
         e for e in content_evs
         if e.get("event_type") in ("skill_tool", "user_slash_command")
     ]
 
-    started_at = starts[0].get("timestamp", "") or ""
-    ended_at: str | None = ends[0].get("timestamp") if ends else None
-    duration_seconds: float | None = None
-    if started_at and ended_at:
-        s_dt = _parse_iso(started_at)
-        e_dt = _parse_iso(ended_at)
-        if s_dt is not None and e_dt is not None:
-            duration_seconds = (e_dt - s_dt).total_seconds()
+    boundaries = _boundaries_in_time_order(boundary_evs)
+    first_start = next(
+        (ev for _, ev in boundaries if ev["event_type"] == "session_start"), starts[0]
+    )
+    # 並べ替えで比較するので、不正な値でも文字列にそろえる
+    started_at = str(first_start.get("timestamp") or "")
+    ended_at, duration_seconds = _end_and_duration(boundaries)
 
-    project = starts[0].get("project") or ""
+    project = first_start.get("project") or ""
 
     models: dict[str, int] = {}
     tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
