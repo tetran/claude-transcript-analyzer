@@ -36,12 +36,12 @@ def _filter_events_by_period(
     *,
     now: Optional[datetime] = None,
 ) -> list[dict]:
-    """Overview / Patterns aggregator にのみ渡す view を返す。Quality / Surface aggregator は unfiltered events を受ける (Issue #85 plan §3 Step 1).
+    """Overview / Patterns / Sessions aggregator にのみ渡す view を返す。Quality / Surface aggregator は unfiltered events を受ける (Issue #85 plan §3 Step 1).
 
     使い分け契約 (Quality / Surface 系の filtering を防ぐため、build_dashboard_data の call site で
     本 helper を呼ばないことで対応する。本 helper は誤用防止のため call site でのみ使う):
-      - period 適用 13 field (KPI 4 + Overview 4 + Patterns 4 + session_stats 1) には本 view を渡す
-      - 全期間 5 field (Quality 2 + Surface 3) には未 filter events を渡す
+      - period 適用 field (KPI / Overview / Patterns / Sessions) には本 view を渡す
+      - 全期間 field (Quality / Surface) には未 filter events を渡す
 
     `period` が allow-list (`7d` / `30d` / `90d` / `all`) 以外、または `all` のときは
     events を index 同値で返す (parse 不能 timestamp も保持)。

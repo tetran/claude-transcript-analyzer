@@ -40,8 +40,8 @@ def build_dashboard_data(
     """ダッシュボード API レスポンスを生成する (Issue #85: period toggle 対応).
 
     period: "7d" / "30d" / "90d" / "all" (それ以外は "all" 相当)。
-      Overview / Patterns / KPI counter / session_stats の 13 field は period 適用後の events で集計する。
-      Quality / Surface の 5 field は **常に全期間** で集計する (period 不変)。
+      Overview / Patterns / Sessions / KPI counter の field は period 適用後の events で集計する。
+      Quality / Surface の field は **常に全期間** で集計する (period 不変)。
     now: test 注入用。指定時は last_updated もこの値で override する (drift guard test 用途)。
     """
     # period 適用 view と未 filter view の二経路で aggregator に渡す。

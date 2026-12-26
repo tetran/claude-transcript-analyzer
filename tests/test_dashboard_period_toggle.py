@@ -526,7 +526,7 @@ def _make_event_set_for_period_test(now: datetime) -> list[dict]:
 
 
 class TestBuildDashboardDataWithPeriod:
-    """Step 2: build_dashboard_data(period=...) — 13 field period 適用 / 5 field 不変 / period_applied echo."""
+    """Step 2: build_dashboard_data(period=...) — period 適用 field / 全期間 field 不変 / period_applied echo."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -546,7 +546,7 @@ class TestBuildDashboardDataWithPeriod:
         assert legacy == explicit_all
 
     def test_period_7d_shrinks_period_applied_fields(self, tmp_path):
-        """period=7d で period 適用 13 field のうちこの test がカバーする 12 field (session_stats は別 test class) 全てから 8 日前 event が消える."""
+        """period=7d で period 適用 field のうち、この test が見るもの (Sessions と model_distribution は対象外) から 8 日前 event が消える."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
@@ -624,7 +624,7 @@ class TestBuildDashboardDataWithPeriod:
         assert _pairs("7d", "skill_cooccurrence") == [["/c", "a"], ["/c", "b"], ["a", "b"]]
 
     def test_full_period_fields_unchanged_across_periods(self, tmp_path):
-        """全期間 5 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
+        """全期間 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
@@ -1360,13 +1360,13 @@ setImmediate(() => {
 
 
 class TestPeriodDriftGuardAndStaticExport:
-    """Step 7: drift guard (period 適用 13 field と全期間 5 field の boundary) + static export 不在 pin."""
+    """Step 7: drift guard (period 適用 field と全期間 field の boundary) + static export 不在 pin."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
 
     def test_period_change_observably_shrinks_period_applied_set(self, tmp_path):
-        """period 切り替えで period 適用 13 field 側に差分が観測される (drift 観測点)."""
+        """period 切り替えで period 適用 field 側に差分が観測される (drift 観測点)."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
