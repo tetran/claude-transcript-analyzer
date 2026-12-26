@@ -223,6 +223,22 @@ class TestSessionBreakdown(unittest.TestCase):
         self.assertEqual(row["estimated_cost_usd"], 3.0)
         self.assertEqual(row["tokens"]["input"], 1_000_000)
 
+    def test_session_resumed_in_period_counts_intervals_before_cutoff(self):
+        """最初の区間が期間外でも、開始時刻と所要時間は全期間で求める (Issue #160)。"""
+        from server import build_dashboard_data
+        events = [
+            _session_start("s1", "p", "2026-04-30T01:00:00+00:00"),
+            _session_end("s1", "p", "2026-04-30T01:10:00+00:00"),
+            _session_start("s1", "p", "2026-05-07T05:00:00+00:00"),
+            _au("s1", "p", "2026-05-07T05:10:00+00:00"),
+            _session_end("s1", "p", "2026-05-07T05:30:00+00:00"),
+        ]
+        now = datetime(2026, 5, 10, tzinfo=timezone.utc)
+        [row] = build_dashboard_data(events, period="7d", now=now)["session_breakdown"]
+        self.assertEqual(row["started_at"], "2026-04-30T01:00:00+00:00")
+        self.assertEqual(row["ended_at"], "2026-05-07T05:30:00+00:00")
+        self.assertEqual(row["duration_seconds"], 2400.0)
+
 
 class TestSessionBreakdownExcludesEmpty(unittest.TestCase):
     """Issue #109 / v0.8.0: assistant_usage event を 1 件も持たない session
