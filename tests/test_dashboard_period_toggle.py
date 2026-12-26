@@ -758,18 +758,16 @@ class TestPeriodToggleTemplate:
         for value in ("7d", "30d", "90d", "all"):
             assert f'data-period="{value}"' in template, f"button data-period={value!r} が無い"
 
-    def test_period_toggle_initial_active_is_all(self, tmp_path):
-        """初期状態の aria-pressed=true が data-period='all' に付く."""
+    def test_period_toggle_initial_active_is_30d(self, tmp_path):
+        """初期状態で aria-pressed="true" なのは 30d のボタンだけ (Issue #126)."""
+        assert self._initially_pressed_periods(tmp_path) == ["30d"]
+
+    def _initially_pressed_periods(self, tmp_path):
         import re
-        mod = self._mod(tmp_path)
-        template = mod._build_html_template()
-        # `data-period="all"` を含む button タグ周辺に aria-pressed="true" があること
-        m = re.search(
-            r'<button[^>]*data-period="all"[^>]*aria-pressed="true"[^>]*>'
-            r'|<button[^>]*aria-pressed="true"[^>]*data-period="all"[^>]*>',
-            template,
-        )
-        assert m is not None, "data-period='all' のボタンに aria-pressed='true' が無い"
+        template = self._mod(tmp_path)._build_html_template()
+        buttons = re.findall(r'<button[^>]*data-period="(\w+)"[^>]*aria-pressed="(\w+)"', template)
+        assert len(buttons) == 4
+        return [period for period, pressed in buttons if pressed == "true"]
 
     def test_period_toggle_role_group(self, tmp_path):
         """`role="group"` + aria-label が付いている (a11y)."""
@@ -996,6 +994,13 @@ console.log(JSON.stringify({ callsAfterStep1, callsAfterStep2 }));
         assert reset_idx < sched_idx, \
             "resetLiveSnapshot() は scheduleLoadAndRender() より前に呼ぶ必要がある (順序が逆だと reset が間に合わない)"
 
+    def test_hidden_toggle_is_not_displayed(self, tmp_path):
+        """`.period-toggle` の display 指定が hidden 属性を打ち消さない (Issue #126)."""
+        template = self._mod(tmp_path)._build_html_template()
+        display_rule = template.index(".period-toggle,\n  .cooc-toggle {")
+        hidden_rule = template.index(".period-toggle[hidden] { display: none; }")
+        assert display_rule < hidden_rule
+
     def test_static_export_hides_toggle(self, tmp_path):
         """plan §3 Step 4 (reviewer iter1 #2): static export では toggle を hidden にする.
 
@@ -1056,8 +1061,8 @@ console.log(JSON.stringify({ hidden: toggleEl._attrs.hidden, savedHandlerWired: 
         # static export 経路で hidden 属性が立つこと
         assert out["hidden"] == "", f"static export で toggle に hidden 属性が立っていない: {out}"
 
-    def test_get_current_period_initial_value_is_all(self, tmp_path):
-        """plan §3 Step 4 (iter1 question #1): window.__period.getCurrentPeriod() で初期値 'all' が読める."""
+    def test_initial_period_matches_pressed_button_and_first_fetch(self, tmp_path):
+        """JS の初期値と初回の取得が、HTML で選択中のボタンと一致する (Issue #126)."""
         import subprocess
         import shutil
         node = shutil.which("node")
@@ -1075,14 +1080,15 @@ globalThis.document = {
   querySelector: () => null,
   addEventListener: () => {},
 };
-globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+const urls = [];
+globalThis.fetch = async (url) => { urls.push(url); return { ok: true, json: async () => ({}) }; };
 globalThis.EventSource = undefined;
 process.on("unhandledRejection", () => {});
 try { eval("(async function(){" + process.env.BUNDLE + "})();"); } catch (e) {}
 const initial = (typeof window.__period === "object" && typeof window.__period.getCurrentPeriod === "function")
   ? window.__period.getCurrentPeriod()
   : null;
-console.log(JSON.stringify({ initial }));
+setImmediate(() => console.log(JSON.stringify({ initial, urls })));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -1098,7 +1104,8 @@ console.log(JSON.stringify({ initial }));
         assert result.returncode == 0, f"node failed: stderr={result.stderr}"
         import json as _json
         out = _json.loads(result.stdout.strip().splitlines()[-1])
-        assert out["initial"] == "all", f"getCurrentPeriod() の初期値が 'all' でない: {out}"
+        assert [out["initial"]] == self._initially_pressed_periods(tmp_path)
+        assert out["urls"] == [f"/api/data?period={out['initial']}"]
 
     def test_sessions_header_has_empty_period_slot(self, tmp_path):
         """Sessions header に `data-period-slot="sessions"` の空 slot が居る (move 先)。

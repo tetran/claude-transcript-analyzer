@@ -87,12 +87,15 @@
         rankSub.set(it.name, Number(it.count) || 0);
       }
     }
-    return { kpi, lede, rankSkill, rankSub };
+    return { period: d.period_applied, kpi, lede, rankSkill, rankSub };
   }
 
   function diffLiveSnapshot(prev, next) {
     const empty = { kpi: [], lede: [], rankSkill: [], rankSub: [] };
     if (prev === null || prev === undefined || !next) return empty;
+    // 期間が違えば増分は新着ではない (Issue #126)。period 切替時の resetLiveSnapshot だけ
+    // では、取得中だった前 period の応答が後から基準を書き戻すのを防げない。
+    if (prev.period !== next.period) return empty;
     const kpi = [];
     for (const id of Object.keys(next.kpi || {})) {
       const cur = Number(next.kpi[id]) || 0;
