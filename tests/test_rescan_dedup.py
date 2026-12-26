@@ -6,6 +6,8 @@ import subprocess
 import sys
 import threading
 from collections import Counter
+from datetime import datetime, timedelta, timezone
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,20 @@ def usage_file(tmp_path, monkeypatch):
     monkeypatch.setattr(record_skill, "DATA_FILE", path)
     monkeypatch.setattr(record_subagent, "DATA_FILE", path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def advancing_clock(monkeypatch):
+    """slash コマンドの記録時刻を、呼び出しごとに 1 ms 進める。
+
+    実際の時計に任せないのは、Windows では粒度が粗く、続けて呼んだ 2 回の起動が同じ時刻になりうるため。
+    対応付けは時刻で元の記録を指すので、同じ時刻の起動は区別できない。
+    """
+    start = datetime.now(timezone.utc)
+    ticks = count()
+    monkeypatch.setattr(
+        record_skill, "_now_iso", lambda: (start + timedelta(milliseconds=next(ticks))).isoformat()
+    )
 
 
 @pytest.fixture
