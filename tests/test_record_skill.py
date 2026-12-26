@@ -464,6 +464,43 @@ class TestUserPromptSubmit:
         assert len(events) == 1
         assert events[0]["skill"] == "/codex-review"
 
+    @pytest.mark.parametrize("prompt", [
+        "/Users/foo/bar.txt を読んで",
+        "/tmp/x.log",
+        "/tmp/",
+        "  /Users/foo/bar.txt",
+    ])
+    def test_prompt_starting_with_path_is_ignored(self, tmp_path, prompt):
+        """絶対パスで始まる prompt は slash コマンドとして記録しない (Issue #161)"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        stdin = {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": prompt,
+            "session_id": "s1",
+            "cwd": "/p/proj",
+        }
+        result = run_script(stdin, usage_file)
+        assert result.returncode == 0
+        assert read_events(usage_file) == []
+
+    @pytest.mark.parametrize("prompt, skill", [
+        ("/ship:review", "/ship:review"),
+        ("/my-skill arg", "/my-skill"),
+        ("/my-skill docs/a.md", "/my-skill"),
+        ("/my.skill", "/my.skill"),
+    ])
+    def test_command_name_without_path_separator_is_recorded(self, tmp_path, prompt, skill):
+        """2 つ目の '/' を含まない名前は、':' や '.' があっても、引数がパスでも記録する"""
+        usage_file = str(tmp_path / "usage.jsonl")
+        stdin = {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": prompt,
+            "session_id": "s1",
+            "cwd": "/p/proj",
+        }
+        run_script(stdin, usage_file)
+        assert [ev["skill"] for ev in read_events(usage_file)] == [skill]
+
 
 class TestUserPromptExpansion:
     """Issue #7: UserPromptExpansion を観測ポイントとして追加（XML 正規表現脱却）"""

@@ -240,6 +240,7 @@ transcript では同じ内容が `toolUseResult` に入る。
 ### `UserPromptSubmit` / `UserPromptExpansion`
 
 `UserPromptSubmit` は生 prompt を含み、本プロジェクトは `<command-name>` タグおよび先頭 `/<token>` を抽出する。
+タグが無い場合、`/Users/foo/bar.txt` のように 2 つ目の `/` を含む token は、パスとみなして記録しない。
 `UserPromptExpansion` は slash コマンド展開時に発火し、より構造化された情報を持つ：
 
 | フィールド | 型 | 説明 |
