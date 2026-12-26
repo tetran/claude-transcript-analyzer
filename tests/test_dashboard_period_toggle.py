@@ -526,7 +526,7 @@ def _make_event_set_for_period_test(now: datetime) -> list[dict]:
 
 
 class TestBuildDashboardDataWithPeriod:
-    """Step 2: build_dashboard_data(period=...) — 12 field period 適用 / 5 field 不変 / period_applied echo."""
+    """Step 2: build_dashboard_data(period=...) — 13 field period 適用 / 5 field 不変 / period_applied echo."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -546,7 +546,7 @@ class TestBuildDashboardDataWithPeriod:
         assert legacy == explicit_all
 
     def test_period_7d_shrinks_period_applied_fields(self, tmp_path):
-        """period=7d で period 適用 12 field のうちこの test がカバーする 11 field (session_stats は別 test class) 全てから 8 日前 event が消える."""
+        """period=7d で period 適用 13 field のうちこの test がカバーする 12 field (session_stats は別 test class) 全てから 8 日前 event が消える."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
@@ -594,11 +594,34 @@ class TestBuildDashboardDataWithPeriod:
 
         # 10) skill_cooccurrence: 7d / all で差が出ない場合 (events 構成上 pair が無い) は両方 [] でも OK
         assert isinstance(data_7d["skill_cooccurrence"], list)
+        assert isinstance(data_7d["skill_cooccurrence_llm_only"], list)
 
         # 11) project_skill_matrix: 7d で p2 が消える
         if isinstance(data_7d["project_skill_matrix"], dict) and "rows" in data_7d["project_skill_matrix"]:
             projects_in_matrix = {r["project"] for r in data_7d["project_skill_matrix"]["rows"]}
             assert "p2" not in projects_in_matrix
+
+    def test_cooccurrence_fields_drop_pairs_before_period(self, tmp_path):
+        """7d にすると、手動起動を含む版と除いた版の両方から 8 日前の pair が消える (Issue #98)."""
+        mod = self._mod(tmp_path)
+
+        def _event(event_type, skill, session_id, days_ago):
+            return {"event_type": event_type, "skill": skill, "session_id": session_id, "project": "p",
+                    "timestamp": (_FIXED_NOW - timedelta(days=days_ago)).isoformat()}
+
+        events = [
+            _event("skill_tool", "old_a", "s_old", 8), _event("skill_tool", "old_b", "s_old", 8),
+            _event("skill_tool", "a", "s_new", 1), _event("skill_tool", "b", "s_new", 1),
+            _event("user_slash_command", "/c", "s_new", 1),
+        ]
+
+        def _pairs(period, field):
+            data = mod.build_dashboard_data(events, period=period, now=_FIXED_NOW)
+            return [item["pair"] for item in data[field]]
+
+        assert _pairs("all", "skill_cooccurrence_llm_only") == [["a", "b"], ["old_a", "old_b"]]
+        assert _pairs("7d", "skill_cooccurrence_llm_only") == [["a", "b"]]
+        assert _pairs("7d", "skill_cooccurrence") == [["/c", "a"], ["/c", "b"], ["a", "b"]]
 
     def test_full_period_fields_unchanged_across_periods(self, tmp_path):
         """全期間 5 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
@@ -1337,13 +1360,13 @@ setImmediate(() => {
 
 
 class TestPeriodDriftGuardAndStaticExport:
-    """Step 7: drift guard (period 適用 12 field と全期間 5 field の boundary) + static export 不在 pin."""
+    """Step 7: drift guard (period 適用 13 field と全期間 5 field の boundary) + static export 不在 pin."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
 
     def test_period_change_observably_shrinks_period_applied_set(self, tmp_path):
-        """period 切り替えで period 適用 12 field 側に差分が観測される (drift 観測点)."""
+        """period 切り替えで period 適用 13 field 側に差分が観測される (drift 観測点)."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)

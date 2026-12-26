@@ -40,7 +40,7 @@ def build_dashboard_data(
     """ダッシュボード API レスポンスを生成する (Issue #85: period toggle 対応).
 
     period: "7d" / "30d" / "90d" / "all" (それ以外は "all" 相当)。
-      Overview / Patterns / KPI counter / session_stats の 12 field は period 適用後の events で集計する。
+      Overview / Patterns / KPI counter / session_stats の 13 field は period 適用後の events で集計する。
       Quality / Surface の 5 field は **常に全期間** で集計する (period 不変)。
     now: test 注入用。指定時は last_updated もこの値で override する (drift guard test 用途)。
     """
@@ -95,6 +95,9 @@ def build_dashboard_data(
         "project_breakdown": aggregate_projects(period_events_usage),
         "hourly_heatmap": aggregate_hourly_heatmap(period_events_usage),
         "skill_cooccurrence": aggregate_skill_cooccurrence(period_events_raw),
+        # Issue #98: 上位 100 件で切った後の配列から手動起動分を除くと件数が正しくないので、
+        # browser 側では絞り込まず、除いた版も events から集計して返す。
+        "skill_cooccurrence_llm_only": aggregate_skill_cooccurrence(period_events_raw, include_manual=False),
         "project_skill_matrix": aggregate_project_skill_matrix(period_events_raw),
         "subagent_failure_trend": aggregate_subagent_failure_trend(events),
         "compact_density": aggregate_compact_density(events),

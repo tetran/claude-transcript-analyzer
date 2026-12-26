@@ -40,7 +40,7 @@ def _filter_events_by_period(
 
     使い分け契約 (Quality / Surface 系の filtering を防ぐため、build_dashboard_data の call site で
     本 helper を呼ばないことで対応する。本 helper は誤用防止のため call site でのみ使う):
-      - period 適用 12 field (KPI 4 + Overview 4 + Patterns 3 + session_stats 1) には本 view を渡す
+      - period 適用 13 field (KPI 4 + Overview 4 + Patterns 4 + session_stats 1) には本 view を渡す
       - 全期間 5 field (Quality 2 + Surface 3) には未 filter events を渡す
 
     `period` が allow-list (`7d` / `30d` / `90d` / `all`) 以外、または `all` のときは
@@ -261,12 +261,18 @@ def aggregate_projects(events: list[dict], top_n: int = TOP_N) -> list[dict]:
     return [{"project": project, "count": count} for project, count in counter.most_common(top_n)]
 
 
-def aggregate_skill_cooccurrence(events: list[dict], top_n: int = 100) -> list[dict]:
+def aggregate_skill_cooccurrence(
+    events: list[dict],
+    top_n: int = 100,
+    *,
+    include_manual: bool = True,
+) -> list[dict]:
     """同一 session 内の skill pair を集計し top_n 件返す (Issue #59 / B1)。
 
     入力 events は **未 filter** (build_dashboard_data からは raw events を渡す)。
-    内部で `skill_tool` のみに絞る。手動起動 (`user_slash_command`) と subagent は
-    除外する (手動起動も数える aggregate_skills とは対象が異なる / Issue #98)。
+    内部で `skill_tool` / `user_slash_command` のみに絞り、subagent は除外
+    (= aggregate_skills と同じ filter 慣習)。
+    `include_manual=False` では手動起動 (`user_slash_command`) も除外する (Issue #98)。
 
     挙動:
       - session_id ごとに skill 名を unique 集合化 (空 session_id / 空 skill は skip)
@@ -281,9 +287,10 @@ def aggregate_skill_cooccurrence(events: list[dict], top_n: int = 100) -> list[d
       - count は session 数 (両 skill が両方登場した unique session_id 数)。
         同 session 内の重複呼び出しは 1 回扱い
     """
+    event_types = _SKILL_USAGE_EVENT_TYPES if include_manual else {"skill_tool"}
     sessions: dict[str, set[str]] = {}
     for ev in events:
-        if ev.get("event_type") != "skill_tool":
+        if ev.get("event_type") not in event_types:
             continue
         session_id = ev.get("session_id", "")
         if not session_id:
