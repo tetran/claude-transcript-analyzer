@@ -144,6 +144,29 @@ class TestRescanBackfill:
         _run_rescan(transcripts, usage)
         assert [e["speed"] for e in _au_events(usage)] == ["fast"]
 
+    def test_last_line_of_a_message_is_backfilled(self, tmp_path):
+        # Issue #162: live hook と同じく、最初の行の時刻と最後の行の usage を使う
+        partial = _assistant_rec("m1", "2026-05-01T10:00:00.000Z")
+        partial["message"]["usage"]["output_tokens"] = 1
+        final = _assistant_rec("m1", "2026-05-01T10:00:02.000Z")
+        final["message"]["usage"].update({"output_tokens": 500, "speed": "standard"})
+        transcripts = tmp_path / "projects"
+        session = transcripts / "-tmp-proj" / "s1.jsonl"
+        _write_jsonl(session, [partial, final])
+        sa_file = session.with_suffix("") / "subagents" / f"agent-{AGENT_ID}.jsonl"
+        _write_jsonl(sa_file, [
+            {**row, "message": {**row["message"], "id": "m2"}} for row in (partial, final)])
+        _write_agent_meta(sa_file, "Explore")
+        usage = tmp_path / "usage.jsonl"
+        _run_rescan(transcripts, usage)
+        assert sorted(
+            (e["message_id"], e["source"], e["timestamp"], e["output_tokens"], e["speed"])
+            for e in _au_events(usage)
+        ) == [
+            ("m1", "main", "2026-05-01T10:00:00+00:00", 500, "standard"),
+            ("m2", "subagent", "2026-05-01T10:00:00+00:00", 500, "standard"),
+        ]
+
     def test_main_transcript_assistant_usage_backfilled(self, tmp_path):
         transcripts_dir = tmp_path / "projects"
         proj_dir = transcripts_dir / "-Users-foo-myproj"

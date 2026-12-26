@@ -5,7 +5,8 @@
 - main session transcript からの収集 (`source="main"`)
 - per-subagent transcript からの収集 (`source="subagent"`)
 - Issue #93 で確定した `subagent_type == ""` filter rule (orphan invocation 除外)
-- `message_id` first-wins dedup (再発火 / 二重観測 / fork の写しでも 1 件)
+- 同じ message の行が複数あれば最後の行の usage
+- 記録済みの event に対する `message_id` first-wins dedup (再発火 / 二重観測 / fork の写しでも 1 件)
 - model 切替の per-message 記録
 - service_tier / inference_geo / speed の passthrough
 - naive timestamp / 欠損 message_id の silent skip
@@ -327,6 +328,66 @@ class TestTranscriptBeingWritten(_BaseFixture):
                 self.run_hook(self.make_payload())
                 self.assertEqual(
                     [e["message_id"] for e in self.assistant_usage_events()], ["m1", "m2"])
+
+
+class TestMessageWrittenOnSeveralLines(_BaseFixture):
+    """Issue #162: 同じ message の行が複数あれば、最後の行の usage を 1 件だけ記録する。"""
+
+    PARTIAL = _assistant_record("m1", "2026-05-01T10:00:00.000Z", output_tokens=1)
+    FINAL = _assistant_record("m1", "2026-05-01T10:00:02.000Z", output_tokens=500,
+                              cache_creation_input_tokens=10,
+                              cache_creation={"ephemeral_1h_input_tokens": 7},
+                              service_tier="standard", inference_geo="us", speed="standard")
+
+    def _record(self, *records):
+        _write_jsonl(self.transcript, list(records))
+        self.run_hook(self.make_payload())
+        return self.assistant_usage_events()
+
+    def test_usage_of_the_last_line_is_recorded(self):
+        [event] = self._record(self.PARTIAL, self.FINAL)
+        self.assertEqual(
+            {key: event[key] for key in ("output_tokens", "cache_creation_tokens",
+                                         "cache_creation_1h_tokens", "service_tier",
+                                         "inference_geo", "speed")},
+            {"output_tokens": 500, "cache_creation_tokens": 10, "cache_creation_1h_tokens": 7,
+             "service_tier": "standard", "inference_geo": "us", "speed": "standard"})
+
+    def test_time_and_order_of_the_first_line_are_kept(self):
+        other = _assistant_record("m2", "2026-05-01T10:00:01.000Z")
+        self.assertEqual(
+            [(e["message_id"], e["timestamp"], e["output_tokens"])
+             for e in self._record(self.PARTIAL, other, self.FINAL)],
+            [("m1", "2026-05-01T10:00:00+00:00", 500), ("m2", "2026-05-01T10:00:01+00:00", 50)])
+
+    def test_later_line_without_valid_usage_does_not_replace(self):
+        def with_usage(usage):
+            return {**self.FINAL, "message": {**self.FINAL["message"], "usage": usage}}
+
+        invalid_lines = {
+            "usage なし": with_usage(None),
+            "空の usage": with_usage({}),
+            "output_tokens が null": with_usage({"input_tokens": 1, "output_tokens": None}),
+            "output_tokens が文字列": with_usage({"input_tokens": 1, "output_tokens": "x"}),
+            "timestamp が不正": {**self.PARTIAL, "timestamp": "broken"},
+        }
+        for label, line in invalid_lines.items():
+            with self.subTest(label):
+                self.usage_file.unlink(missing_ok=True)
+                self.assertEqual(
+                    [e["output_tokens"] for e in self._record(self.PARTIAL, self.FINAL, line)], [500])
+
+    def test_partial_line_alone_is_recorded_and_never_updated(self):
+        self.assertEqual([e["output_tokens"] for e in self._record(self.PARTIAL)], [1])
+        self.assertEqual([e["output_tokens"] for e in self._record(self.PARTIAL, self.FINAL)], [1])
+
+    def test_subagent_transcript(self):
+        _write_jsonl(self.usage_file, [
+            _stop_event(session_id="s1", agent_id="X", agent_type="Explore")])
+        _write_jsonl(self.transcript.with_suffix("") / "subagents" / "agent-X.jsonl",
+                     [self.PARTIAL, self.FINAL])
+        self.assertEqual(
+            [(e["source"], e["output_tokens"]) for e in self._record()], [("subagent", 500)])
 
 
 class TestConcurrentHooks(_BaseFixture):

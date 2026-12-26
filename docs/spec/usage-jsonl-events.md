@@ -167,7 +167,12 @@ dispatch table) も `docs/transcript-format.md` に集約。
 
 ### `assistant_usage` 注意 (Issue #99 / v0.8.0〜)
 
-- **dedup key**: live hook も rescan も `message_id` で **first wins**。session を見ないのは、
+- **同じ message の行が複数ある場合** (Issue #162): transcript には同じ `message.id` の行が複数書かれ、最初の行が
+  書きかけの usage (`output_tokens` が 1 などの小さい値、`speed` なし) のことがある。1 つの transcript の中では、**最後の行**の usage を使う。
+  `timestamp` と記録の順序は最初の行のもの。usage の無い行や不正な行では置き換えない。live hook と rescan で共通。
+  - **既知の制約**: 記録の時点で書きかけの行しか無ければ、待たずにその値で記録する。`usage.jsonl` は追記のみなので、
+    後から確定した行が書かれても更新しない (`--overwrite` を付けない rescan でも補正されない)。出力 token と cost が少なく残る
+- **dedup key**: 記録済みの event に対しては、live hook も rescan も `message_id` で **first wins** (先に記録した方が残る)。session を見ないのは、
   fork 先の transcript に写された message を二重に数えないため。rescan 二重実行 /
   hook 再発火 / main + subagent 経路で同 `message_id` を二重観測しても 1 件に
   集約する idempotent 保証。live hook (`hooks/record_assistant_usage.py`) と
