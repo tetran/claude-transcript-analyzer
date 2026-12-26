@@ -107,6 +107,30 @@ class TestPatternsCrossTabsDOM:
         assert ">sessions<" in template or "'sessions'" in template
         assert 'co-occurrences' not in template
 
+    def test_wide_content_scrolls_inside_panel(self):
+        # Issue #180: 幅の狭い画面で、表とヒートマップがページごと横にはみ出さない
+        template = _load_template()
+        assert re.search(r'<div class="cooc-scroll">\s*<table class="cooc-table" id="patterns-cooccurrence">', template)
+        assert re.search(r"\.cooc-scroll \{ overflow-x: auto; \}", template)
+        assert self._narrow_rules(".heatmap") == "overflow-x: auto;"
+
+    def _narrow_rules(self, selector):
+        css = _load_template()
+        match = re.search(rf"@media \(max-width: 720px\) \{{\s*{re.escape(selector)} \{{ ([^}}]*) \}}\s*\}}", css)
+        return match and match.group(1)
+
+    def test_heatmap_outline_is_drawn_inside_cell_on_narrow_screens(self):
+        # スクロール領域の端に揃ったセルで outline が切れない。通常の指定より後に置いて上書きする
+        selector = ".heatmap-cell:hover,\n    .heatmap-cell:focus-visible"
+        assert self._narrow_rules(selector) == "outline-offset: -2px;"
+        template = _load_template()
+        assert template.index("outline-offset: 1px;") < template.index("outline-offset: -2px;")
+
+    def test_closed_help_does_not_widen_narrow_page(self):
+        # visibility: hidden だけでは、閉じた popup もページの scrollWidth に数えられる
+        selector = 'section[data-page="patterns"] .help-host:not(:hover) > .help-pop:not([data-open="true"])'
+        assert self._narrow_rules(selector) == "display: none;"
+
     def test_cooccurrence_help_states_both_scopes(self):
         # Issue #98: 既定は手動起動分も数え、トグルで Skill ツールの呼び出しだけに絞れる
         template = _load_template()
