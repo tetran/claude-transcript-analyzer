@@ -47,7 +47,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - b465a73e83da: Issue #126 期間の既定を 30d に変更、静的 export で期間トグルを隠す
 # - 10c95547d2c6: Issue #179 データの無い期間の日別利用件数
 # - f10bc7e3abc1: Issue #180 狭い画面で Patterns と help popup を画面内に収める
-EXPECTED_TEMPLATE_SHA256 = "f10bc7e3abc1ba2cab51eff10cad3389a83465ec510eb3c60c888c5898ffff44"
+# - fd84af306567: v0.8.8 release / footer bump
+EXPECTED_TEMPLATE_SHA256 = "fd84af3065675435fd0a4c402ac5662796205940fe89917dc540eac68bceb4a1"
 
 
 def _load_dashboard_module(tmp_path: Path):
