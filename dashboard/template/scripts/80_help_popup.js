@@ -30,7 +30,11 @@
     const vw = window.innerWidth;
     if (rect.right > vw - 8) {
       pop.setAttribute('data-place', 'left');
-      if (pop.getBoundingClientRect().left < 0) shiftPopIntoView(pop);
+      if (pop.getBoundingClientRect().left < 0) {
+        // 右寄せなら余白が 8px 未満でも画面内に収まるときは、右寄せに戻す。
+        if (rect.right <= document.documentElement.clientWidth) pop.setAttribute('data-place', 'right');
+        else shiftPopIntoView(pop);
+      }
     }
     if (!prevOpen) pop.removeAttribute('data-open');
   }

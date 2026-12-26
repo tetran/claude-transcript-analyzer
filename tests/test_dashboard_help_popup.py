@@ -35,8 +35,9 @@ globalThis.document = {
   querySelectorAll: () => [pop], querySelector: () => ({}),
 };
 eval(process.env.SCRIPT);
-const out = cfg.widths.map((width) => {
-  window.innerWidth = document.documentElement.clientWidth = width;
+const out = cfg.widths.map(([innerWidth, clientWidth]) => {
+  window.innerWidth = innerWidth;
+  document.documentElement.clientWidth = clientWidth;
   onResize();
   const { left, right } = pop.getBoundingClientRect();
   return { place: attrs["data-place"], left, right };
@@ -46,11 +47,15 @@ console.log(JSON.stringify(out));
 
 
 def _place(*, button_left, pop_width, widths):
-    """画面幅を `widths` の順に変え、その都度の popup の位置を返す。"""
+    """画面幅を `widths` の順に変え、その都度の popup の位置を返す。
+
+    innerWidth と clientWidth が異なる場合は、幅を (innerWidth, clientWidth) で渡す。
+    """
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not available")
-    config = {"buttonLeft": button_left, "popWidth": pop_width, "widths": widths}
+    config = {"buttonLeft": button_left, "popWidth": pop_width,
+              "widths": [width if isinstance(width, tuple) else (width, width) for width in widths]}
     result = subprocess.run(
         [node, "-e", _HARNESS],
         env={**os.environ, "SCRIPT": _HELP_POPUP_JS.read_text(encoding="utf-8"), "CFG": json.dumps(config)},
@@ -74,6 +79,18 @@ def test_popup_fitting_on_neither_side_is_moved_inside(pop_width, expected_right
     # 380px は画面より広いので、左右 8px の余白を残した幅に縮める
     [placed] = _place(button_left=150, pop_width=pop_width, widths=[320])
     assert (placed["left"], placed["right"]) == (8, expected_right)
+
+
+@pytest.mark.parametrize("width", [562, 563, 569])
+def test_popup_with_narrow_right_margin_stays_on_right_when_left_overflows(width):
+    # 左寄せでは左が切れる。右寄せなら余白が 8px 未満でも画面内なので、右寄せのままにする
+    assert _place(button_left=190, pop_width=380, widths=[width]) == [{"place": "right", "left": 182, "right": 562}]
+
+
+def test_popup_is_moved_inside_visible_width_when_inner_width_is_wider():
+    # mobile では、はみ出した popup の分だけ innerWidth が clientWidth より広くなる
+    [placed] = _place(button_left=96, pop_width=380, widths=[(468, 320)])
+    assert (placed["left"], placed["right"]) == (8, 312)
 
 
 def test_previous_shift_is_cleared_on_recalculation():
