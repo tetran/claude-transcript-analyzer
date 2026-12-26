@@ -12,7 +12,8 @@
 
 ### `period` (optional)
 
-- 値: `"7d"` / `"30d"` / `"90d"` / `"all"` (default `"all"`)
+- 値: `"7d"` / `"30d"` / `"90d"` / `"all"` (default `"all"`)。
+  画面は初期値の `30d` を含めて常に明示して渡すので、この default は使わない
 - `"all"` 以外を渡すと、Overview / Patterns / Sessions / KPI counter の **15 field** が
   rolling window (`now - timedelta(days=N) <= ts <= now`) で切られた events から
   集計される。Quality / Surface の **5 field** は **常に全期間**

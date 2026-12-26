@@ -7,7 +7,7 @@
   // `window.__liveDiff` (concat order 25) は **未定義**。click handler 内では
   // `window.__liveDiff?.scheduleLoadAndRender?.()` の **property lookup を呼び出し時に
   // 毎回行う** 形で書く (concat order 上位の依存先は call-time lookup する rule)。
-  let __periodCurrent = "all";
+  let __periodCurrent = "30d";
   const __PERIOD_VALUES = ["7d", "30d", "90d", "all"];
 
   function getCurrentPeriod() {
