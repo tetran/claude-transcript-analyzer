@@ -52,6 +52,8 @@
     display: inline-flex;
     gap: 4px;
   }
+  /* 上の display が hidden 属性を打ち消すため、静的 export 用に明示して隠す (Issue #126)。 */
+  .period-toggle[hidden] { display: none; }
   .period-toggle button,
   .cooc-toggle button {
     padding: 4px 10px;

@@ -996,6 +996,13 @@ console.log(JSON.stringify({ callsAfterStep1, callsAfterStep2 }));
         assert reset_idx < sched_idx, \
             "resetLiveSnapshot() は scheduleLoadAndRender() より前に呼ぶ必要がある (順序が逆だと reset が間に合わない)"
 
+    def test_hidden_toggle_is_not_displayed(self, tmp_path):
+        """`.period-toggle` の display 指定が hidden 属性を打ち消さない (Issue #126)."""
+        template = self._mod(tmp_path)._build_html_template()
+        display_rule = template.index(".period-toggle,\n  .cooc-toggle {")
+        hidden_rule = template.index(".period-toggle[hidden] { display: none; }")
+        assert display_rule < hidden_rule
+
     def test_static_export_hides_toggle(self, tmp_path):
         """plan §3 Step 4 (reviewer iter1 #2): static export では toggle を hidden にする.
 
