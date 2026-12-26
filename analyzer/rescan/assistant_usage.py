@@ -73,13 +73,13 @@ def _token_count(value: object) -> int:
     if value is None:
         return 0
     # bool は int の subclass なので type で比較する
-    if type(value) not in (int, float):
-        raise TypeError(f"not a number: {value!r}")
-    return int(value)
+    if type(value) is not int:
+        raise TypeError(f"not an integer: {value!r}")
+    return value
 
 
 def _token_counts(usage: dict) -> dict[str, int] | None:
-    """token 数を event field の名前で返す。欠損と null は 0、数値として読めない値があれば None。"""
+    """token 数を event field の名前で返す。欠損と null は 0、整数でない値があれば None。"""
     try:
         return {
             "input_tokens": _token_count(usage.get("input_tokens")),
@@ -88,7 +88,7 @@ def _token_counts(usage: dict) -> dict[str, int] | None:
             "cache_read_tokens": _token_count(usage.get("cache_read_input_tokens")),
             "cache_creation_tokens": _token_count(usage.get("cache_creation_input_tokens")),
         }
-    except (TypeError, ValueError, OverflowError):
+    except TypeError:
         return None
 
 
@@ -130,7 +130,7 @@ def _extract_assistant_usage(
     - JSON parse 失敗 → skip
     - `message.role != "assistant"` → skip
     - `message.usage` 欠損 → skip
-    - token の値を数値として読めない → skip
+    - token の値が整数でない (欠損と null は除く) → skip
     - `message.id` 欠損 → skip (dedup key を作れない)
     - timestamp parse 失敗 / naive → skip
     - 2 行目以降で `output_tokens` が整数でない → skip (読めた usage を残す)

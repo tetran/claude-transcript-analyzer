@@ -180,8 +180,10 @@ dispatch table) も `docs/transcript-format.md` に集約。
   rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema を使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
   Stop と SessionEnd の hook は重なりうるため、live hook は追記の直前に排他 lock を取り、
   最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。rescan も同じ手順を取る。
-- **main と subagent の transcript に同じ message がある場合 (既知の制約)**: 値が違うと、live hook は main の値、
-  rescan は `timestamp` が早い方の値を記録するので、結果が一致しない。手元の transcript (2026-12-26) に、
+- **main と subagent の transcript に同じ message がある場合 (既知の制約)**: live hook は常に main の値を、rescan は
+  `timestamp` (usage を読めた最初の行の時刻) が早い方の値を記録する。同時刻なら main の値になる。そのため、
+  subagent 側の方が早く、かつ usage の値も違う場合に、両者の token と cost が一致しない (値が同じなら、
+  違うのは `source` と `timestamp` だけ)。手元の transcript (2026-12-26) に、
   両方に現れる message は無い。
 - **fork した session** (Issue #158): fork 先の transcript に写された fork 元の message は、`usage.jsonl` に
   記録があれば、fork 先では記録しない。どの session にも記録が無ければ (プラグイン導入前など)、
@@ -247,8 +249,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
   SessionEnd が発火せずに終わった session や、SessionEnd より後に書かれた分は rescan で補う。
 - **drop 条件 (silent skip)**:
   - `message_id` 欠損 → drop。dedup key を作れないため
-  - token の値を数値として読めない → その行を drop。`0` として読むのは欠損、`null`、数値の `0` だけで、
-    空文字や `false` などは読めない値とみなす
+  - token の値が整数でない → その行を drop。欠損と `null` だけは `0` として読む。
+    小数、数字の文字列、空文字、`false` なども整数とみなさない
   - timestamp parse 失敗 / 空 → drop
   - naive datetime も UTC として扱わず drop (= 既存
     `analyzer.subagent._week_start_iso` の safety belt 規律とは別。本 event は

@@ -385,7 +385,7 @@ class TestMessageWrittenOnSeveralLines(_BaseFixture):
         other = _assistant_record("m2", "2026-05-01T10:00:03.000Z")
         for key in ("input_tokens", "output_tokens",
                     "cache_read_input_tokens", "cache_creation_input_tokens"):
-            for value in ("broken", {"n": 1}, "", [], {}, False, True, "0", "5"):
+            for value in ("broken", {"n": 1}, "", [], {}, False, True, "0", "5", 0.0, 0.5, 5.0):
                 broken = with_token(self.FINAL, key, value)
                 for label, lines, expected in (
                     ("読めた行の後", [self.PARTIAL, broken, other], [("m1", 1), ("m2", 50)]),
