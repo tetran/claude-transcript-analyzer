@@ -494,8 +494,8 @@ class TestBuildDashboardDataIncludesCrossTabs:
             "covered_count": 0, "total_count": 0,
         }
 
-    def test_skill_cooccurrence_consistent_with_skill_ranking_filter(self, tmp_path):
-        # subagent 混入なしの確認 — skill_ranking が pickup する skill のみが pair 候補
+    def test_subagent_excluded_from_cooccurrence_and_skill_ranking(self, tmp_path):
+        # skill_cooccurrence と skill_ranking はどちらも subagent を除外する
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
         events = [
             _skill("a", "s1"), _skill("b", "s1"),
