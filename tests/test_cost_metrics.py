@@ -720,6 +720,13 @@ class TestResumedSessionTimes(unittest.TestCase):
             ("01:00", "05:30", 2400.0),
         )
 
+    def test_end_at_the_same_time_as_start_comes_after_it(self):
+        start, end = ("start", "01:10"), ("end", "01:10")
+        for same_time in ([start, end], [end, start]):
+            with self.subTest(same_time=same_time):
+                self.assertEqual(self._times(*same_time), ("01:10", "01:10", 0.0))
+                self.assertEqual(self._times(("start", "01:00"), *same_time), ("01:00", "01:10", 600.0))
+
     def test_order_is_decided_by_instant_not_by_text(self):
         row = self._row(("start", "2026-05-01T09:00:00+09:00"), ("end", "2026-05-01T01:00:00+00:00"))
         self.assertEqual(row["duration_seconds"], 3600.0)

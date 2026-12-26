@@ -408,14 +408,17 @@ def _parse_iso(ts: object) -> datetime | None:
 
 
 def _boundaries_in_time_order(events: list[dict]) -> list[tuple[datetime, dict]]:
-    """`session_start` / `session_end` を時刻順に並べる。timestamp が不正なものは除く。"""
+    """`session_start` / `session_end` を時刻順に並べる。timestamp が不正なものは除く。
+
+    同時刻なら開始を先にする。記録順に任せると、終了済みか進行中かが記録順で変わるため。
+    """
     timed = [
         (at, ev)
         for ev in events
         if ev.get("event_type") in ("session_start", "session_end")
         and (at := _parse_iso(ev.get("timestamp"))) is not None
     ]
-    return sorted(timed, key=lambda boundary: boundary[0])
+    return sorted(timed, key=lambda b: (b[0], b[1]["event_type"] == "session_end"))
 
 
 def _end_and_duration(boundaries: list[tuple[datetime, dict]]) -> tuple[str | None, float | None]:

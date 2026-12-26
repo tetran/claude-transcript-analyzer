@@ -859,7 +859,7 @@ subagent 件数を 1 行 = 1 session の row 配列で返す。Sessions ペー�
   - 1 つの区間の中で `session_start` が複数回届いたら (compact や、終了の記録が無いままの resume)、
     最初のものを区間の開始とする
   - `ended_at` が `null` なら `null`。有効な区間が 1 つも無い場合も `null`
-- 以上の前後関係は、記録順ではなく `timestamp` の時刻で判定する。`timestamp` が不正な
+- 以上の前後関係は、記録順ではなく `timestamp` の時刻で判定する。同時刻なら開始を先、終了を後とみなす。`timestamp` が不正な
   `session_start` / `session_end` は判定に使わない
 - `models`: `{model_name: assistant_usage event 数}`。1 session 内の `/model`
   切替も per-message 単位で正しく count される。key は raw model 名のままで、UI は family で
