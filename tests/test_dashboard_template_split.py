@@ -42,7 +42,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - a469ac8f0e64: Issue #169 承認待ちの KPI と 2 パネルの削除
 # - 47e73b9eeea5: v0.8.6 release / footer bump
 # - e440e999a393: Issue #160 hp-sessions の期間と進行中の説明
-EXPECTED_TEMPLATE_SHA256 = "e440e999a393347eb10b562daccd91efe913e743d2164fbf36a69a0ff7302cd1"
+# - 7e5fb7a0a7ff: v0.8.7 release / footer bump
+EXPECTED_TEMPLATE_SHA256 = "7e5fb7a0a7fffb6406bae3e2dfb03b4a5b4740ee6d4c452625537d30340732eb"
 
 
 def _load_dashboard_module(tmp_path: Path):
