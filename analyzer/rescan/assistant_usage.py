@@ -69,15 +69,24 @@ def _parse_iso(ts: str) -> datetime | None:
     return dt
 
 
+def _token_count(value: object) -> int:
+    if value is None:
+        return 0
+    # bool は int の subclass なので type で比較する
+    if type(value) not in (int, float):
+        raise TypeError(f"not a number: {value!r}")
+    return int(value)
+
+
 def _token_counts(usage: dict) -> dict[str, int] | None:
     """token 数を event field の名前で返す。欠損と null は 0、数値として読めない値があれば None。"""
     try:
         return {
-            "input_tokens": int(usage.get("input_tokens") or 0),
-            "output_tokens": int(usage.get("output_tokens") or 0),
+            "input_tokens": _token_count(usage.get("input_tokens")),
+            "output_tokens": _token_count(usage.get("output_tokens")),
             # transcript の `_input_tokens` サフィックスを event field では `_tokens` に統一
-            "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
-            "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
+            "cache_read_tokens": _token_count(usage.get("cache_read_input_tokens")),
+            "cache_creation_tokens": _token_count(usage.get("cache_creation_input_tokens")),
         }
     except (TypeError, ValueError, OverflowError):
         return None

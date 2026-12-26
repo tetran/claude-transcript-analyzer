@@ -385,7 +385,7 @@ class TestMessageWrittenOnSeveralLines(_BaseFixture):
         other = _assistant_record("m2", "2026-05-01T10:00:03.000Z")
         for key in ("input_tokens", "output_tokens",
                     "cache_read_input_tokens", "cache_creation_input_tokens"):
-            for value in ("broken", {"n": 1}):
+            for value in ("broken", {"n": 1}, "", [], {}, False, True, "0", "5"):
                 broken = with_token(self.FINAL, key, value)
                 for label, lines, expected in (
                     ("読めた行の後", [self.PARTIAL, broken, other], [("m1", 1), ("m2", 50)]),
@@ -397,6 +397,15 @@ class TestMessageWrittenOnSeveralLines(_BaseFixture):
                         self.assertEqual(
                             [(e["message_id"], e["output_tokens"]) for e in self._record(*lines)],
                             expected)
+
+    def test_missing_null_and_zero_tokens_are_read_as_zero(self):
+        for label, tokens in (("欠損", {}), ("null", {"input_tokens": None}), ("0", {"input_tokens": 0})):
+            with self.subTest(label):
+                self.usage_file.unlink(missing_ok=True)
+                record = {**self.FINAL, "message": {
+                    **self.FINAL["message"], "usage": {"output_tokens": 500, **tokens}}}
+                [event] = self._record(self.PARTIAL, record)
+                self.assertEqual((event["input_tokens"], event["output_tokens"]), (0, 500))
 
     def test_partial_line_alone_is_recorded_and_never_updated(self):
         self.assertEqual([e["output_tokens"] for e in self._record(self.PARTIAL)], [1])
