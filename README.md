@@ -9,7 +9,7 @@ Claude Code の Hooks 機能を使い、以下のイベントを `~/.claude/tran
 | イベント | 収集タイミング |
 |---------|--------------|
 | `skill_tool` / `user_slash_command` | スキル / スラッシュコマンドの呼び出し（自律発火 / 手動入力） |
-| `subagent_start` / `subagent_stop` | Task ツール経由の Subagent 呼び出し（所要時間付き） |
+| `subagent_start` / `subagent_stop` | Agent ツール経由の Subagent 呼び出し（所要時間付き） |
 | `session_start` / `session_end` | Claude Code セッション境界 |
 | `compact_start` | コンテキスト自動圧縮（PreCompact）の発火 |
 | `notification` | 承認待ちや入力待ちの通知（件数は表示しない） |
