@@ -10,7 +10,19 @@
     });
   }
 
+  // 左右どちらに寄せても画面に収まらない popup を、左右 8px の余白の内側へずらす
+  // (Issue #180)。mobile では、はみ出した要素があると innerWidth が画面より広く
+  // なるので、画面幅は clientWidth で測る。
+  function shiftPopIntoView(pop) {
+    const margin = 8;
+    const vw = document.documentElement.clientWidth;
+    pop.style.maxWidth = Math.min(pop.getBoundingClientRect().width, vw - 2 * margin) + 'px';
+    pop.style.marginRight = (pop.getBoundingClientRect().left - margin) + 'px';
+  }
+
   function placePop(pop, btn) {
+    pop.style.maxWidth = '';
+    pop.style.marginRight = '';
     pop.setAttribute('data-place', 'right');
     const prevOpen = pop.getAttribute('data-open');
     pop.setAttribute('data-open', 'true');
@@ -18,6 +30,7 @@
     const vw = window.innerWidth;
     if (rect.right > vw - 8) {
       pop.setAttribute('data-place', 'left');
+      if (pop.getBoundingClientRect().left < 0) shiftPopIntoView(pop);
     }
     if (!prevOpen) pop.removeAttribute('data-open');
   }
