@@ -15,9 +15,9 @@ background subagent や書き込みが遅れた transcript の末尾がまだ読
 続きを拾うが、最後の Stop より後の分は SessionEnd でしか拾えない。
 
 dedup:
-- `(session_id, message_id)` first-wins。既存 `usage.jsonl` を line scan して
-  set 化、新規分のみ append。同 message_id を main / subagent 経路で二重観測
-  しても 1 件に収束。
+- `message_id` first-wins。既存 `usage.jsonl` を line scan して set 化、新規分のみ
+  append。main / subagent 経路の二重観測も、fork 先の transcript に写された
+  fork 元の message も、1 件に収束する (Issue #158)。
 - Stop と SessionEnd は重なりうるので、最後の確認と追記は 1 つの排他 lock の中で行う。
 
 silent contract: Stop hook をブロックしないため、parse error / IO error は
@@ -156,8 +156,9 @@ def _extract_assistant_usage(
         yield ev
 
 
-def _message_key(ev: dict) -> tuple[str, str]:
-    return (ev.get("session_id") or "", ev.get("message_id") or "")
+def _message_key(ev: dict) -> str:
+    # session_id を含めない: fork で写された message は、session_id だけが変わる
+    return ev.get("message_id") or ""
 
 
 _USAGE_EVENT_TYPES = frozenset({"assistant_usage"})
@@ -169,9 +170,9 @@ _AGENT_ID_EVENT_TYPES = frozenset(
 )
 
 
-def _message_keys(lines: list[bytes]) -> set[tuple[str, str]]:
+def _message_keys(lines: list[bytes]) -> set[str]:
     return {
-        key for key in map(_message_key, parse_events(lines, _USAGE_EVENT_TYPES)) if all(key)
+        key for key in map(_message_key, parse_events(lines, _USAGE_EVENT_TYPES)) if key
     }
 
 
@@ -190,7 +191,7 @@ def _valid_agent_ids(lines: list[bytes], session_id: str) -> set[str]:
 class _Snapshot(NamedTuple):
     """ある時点の usage.jsonl から読み取った状態と、読み終えた位置。"""
 
-    message_keys: set[tuple[str, str]]
+    message_keys: set[str]
     valid_agent_ids: set[str]
     position: Position
 
@@ -200,7 +201,7 @@ def _read_snapshot(data_file: Path, session_id: str) -> _Snapshot:
     return _Snapshot(_message_keys(lines), _valid_agent_ids(lines, session_id), position)
 
 
-def _message_keys_added_since(data_file: Path, snapshot: _Snapshot) -> set[tuple[str, str]]:
+def _message_keys_added_since(data_file: Path, snapshot: _Snapshot) -> set[str]:
     """snapshot より後に記録された message の key。追記と同じ排他 lock の中で呼ぶ。"""
     return _message_keys(read_later_lines(data_file, snapshot.position).lines)
 
@@ -253,7 +254,7 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
             project=project,
             source="main",
         ):
-            key = (ev["session_id"], ev["message_id"])
+            key = _message_key(ev)
             if key in existing_keys:
                 continue
             existing_keys.add(key)  # 同 transcript 内重複 + main↔subagent 二重観測の dedup
@@ -273,7 +274,7 @@ def handle_stop(payload: dict, *, data_file: Path | None = None) -> None:
                 project=project,
                 source="subagent",
             ):
-                key = (ev["session_id"], ev["message_id"])
+                key = _message_key(ev)
                 if key in existing_keys:
                     continue
                 existing_keys.add(key)

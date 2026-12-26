@@ -167,15 +167,20 @@ dispatch table) も `docs/transcript-format.md` に集約。
 
 ### `assistant_usage` 注意 (Issue #99 / v0.8.0〜)
 
-- **dedup key**: live hook は `(session_id, message_id)` の pair、rescan は `message_id` で **first wins**。
-  rescan が session を見ないのは、fork 先の transcript に写された message を二重に数えないため。rescan 二重実行 /
+- **dedup key**: live hook も rescan も `message_id` で **first wins**。session を見ないのは、
+  fork 先の transcript に写された message を二重に数えないため。rescan 二重実行 /
   hook 再発火 / main + subagent 経路で同 `message_id` を二重観測しても 1 件に
   集約する idempotent 保証。live hook (`hooks/record_assistant_usage.py`) と
   rescan (`scripts/rescan_transcripts.py`) の両経路で同 schema を使う。既存 `usage.jsonl` を line 単位で scan して set 化してから新規分のみ append する。
   Stop と SessionEnd の hook は重なりうるため、live hook は追記の直前に排他 lock を取り、
   最初の scan より後に増えた分を読み直してから、新規分をまとめて書く。rescan も同じ手順を取る。
-- **fork した session (既知の制約)**: live hook は、fork 先の transcript に写された fork 元の message も
-  fork 先の session の分として記録する。そのため fork 前の token が、両方の session に計上される。
+- **fork した session** (Issue #158): fork 先の transcript に写された fork 元の message は、`usage.jsonl` に
+  記録があれば、fork 先では記録しない。どの session にも記録が無ければ (プラグイン導入前など)、
+  先に hook が動いた session の分として 1 回だけ記録する。
+- **archive 済みの session の fork (既知の制約)**: live hook は、Stop を遅くしないため archive を確認しない。
+  archive に移った session を fork すると、fork 前の message が fork 先の session の分としてもう一度記録され、
+  archive を含む集計 (`--include-archive`) では二重に計上されうる。rescan は archive も確認する。
+- 本対応より前に二重に記録された event は補正しない。
 - **transcript ↔ event field の key 名マッピング** (intentional な改名):
 
   | transcript の `message.usage.*` | event field |
