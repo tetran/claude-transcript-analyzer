@@ -526,7 +526,7 @@ def _make_event_set_for_period_test(now: datetime) -> list[dict]:
 
 
 class TestBuildDashboardDataWithPeriod:
-    """Step 2: build_dashboard_data(period=...) — 12 field period 適用 / 5 field 不変 / period_applied echo."""
+    """Step 2: build_dashboard_data(period=...) — period 適用 field / 全期間 field 不変 / period_applied echo."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -546,7 +546,7 @@ class TestBuildDashboardDataWithPeriod:
         assert legacy == explicit_all
 
     def test_period_7d_shrinks_period_applied_fields(self, tmp_path):
-        """period=7d で period 適用 12 field のうちこの test がカバーする 11 field (session_stats は別 test class) 全てから 8 日前 event が消える."""
+        """period=7d で period 適用 field のうち、この test が見るもの (Sessions と model_distribution は対象外) から 8 日前 event が消える."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
@@ -594,14 +594,37 @@ class TestBuildDashboardDataWithPeriod:
 
         # 10) skill_cooccurrence: 7d / all で差が出ない場合 (events 構成上 pair が無い) は両方 [] でも OK
         assert isinstance(data_7d["skill_cooccurrence"], list)
+        assert isinstance(data_7d["skill_cooccurrence_llm_only"], list)
 
         # 11) project_skill_matrix: 7d で p2 が消える
         if isinstance(data_7d["project_skill_matrix"], dict) and "rows" in data_7d["project_skill_matrix"]:
             projects_in_matrix = {r["project"] for r in data_7d["project_skill_matrix"]["rows"]}
             assert "p2" not in projects_in_matrix
 
+    def test_cooccurrence_fields_drop_pairs_before_period(self, tmp_path):
+        """7d にすると、手動起動を含む版と除いた版の両方から 8 日前の pair が消える (Issue #98)."""
+        mod = self._mod(tmp_path)
+
+        def _event(event_type, skill, session_id, days_ago):
+            return {"event_type": event_type, "skill": skill, "session_id": session_id, "project": "p",
+                    "timestamp": (_FIXED_NOW - timedelta(days=days_ago)).isoformat()}
+
+        events = [
+            _event("skill_tool", "old_a", "s_old", 8), _event("skill_tool", "old_b", "s_old", 8),
+            _event("skill_tool", "a", "s_new", 1), _event("skill_tool", "b", "s_new", 1),
+            _event("user_slash_command", "/c", "s_new", 1),
+        ]
+
+        def _pairs(period, field):
+            data = mod.build_dashboard_data(events, period=period, now=_FIXED_NOW)
+            return [item["pair"] for item in data[field]]
+
+        assert _pairs("all", "skill_cooccurrence_llm_only") == [["a", "b"], ["old_a", "old_b"]]
+        assert _pairs("7d", "skill_cooccurrence_llm_only") == [["a", "b"]]
+        assert _pairs("7d", "skill_cooccurrence") == [["/c", "a"], ["/c", "b"], ["a", "b"]]
+
     def test_full_period_fields_unchanged_across_periods(self, tmp_path):
-        """全期間 5 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
+        """全期間 field は period に関わらず同一 (drift guard / Issue #114 で session_stats を除外)."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)
@@ -735,18 +758,16 @@ class TestPeriodToggleTemplate:
         for value in ("7d", "30d", "90d", "all"):
             assert f'data-period="{value}"' in template, f"button data-period={value!r} が無い"
 
-    def test_period_toggle_initial_active_is_all(self, tmp_path):
-        """初期状態の aria-pressed=true が data-period='all' に付く."""
+    def test_period_toggle_initial_active_is_30d(self, tmp_path):
+        """初期状態で aria-pressed="true" なのは 30d のボタンだけ (Issue #126)."""
+        assert self._initially_pressed_periods(tmp_path) == ["30d"]
+
+    def _initially_pressed_periods(self, tmp_path):
         import re
-        mod = self._mod(tmp_path)
-        template = mod._build_html_template()
-        # `data-period="all"` を含む button タグ周辺に aria-pressed="true" があること
-        m = re.search(
-            r'<button[^>]*data-period="all"[^>]*aria-pressed="true"[^>]*>'
-            r'|<button[^>]*aria-pressed="true"[^>]*data-period="all"[^>]*>',
-            template,
-        )
-        assert m is not None, "data-period='all' のボタンに aria-pressed='true' が無い"
+        template = self._mod(tmp_path)._build_html_template()
+        buttons = re.findall(r'<button[^>]*data-period="(\w+)"[^>]*aria-pressed="(\w+)"', template)
+        assert len(buttons) == 4
+        return [period for period, pressed in buttons if pressed == "true"]
 
     def test_period_toggle_role_group(self, tmp_path):
         """`role="group"` + aria-label が付いている (a11y)."""
@@ -973,6 +994,13 @@ console.log(JSON.stringify({ callsAfterStep1, callsAfterStep2 }));
         assert reset_idx < sched_idx, \
             "resetLiveSnapshot() は scheduleLoadAndRender() より前に呼ぶ必要がある (順序が逆だと reset が間に合わない)"
 
+    def test_hidden_toggle_is_not_displayed(self, tmp_path):
+        """`.period-toggle` の display 指定が hidden 属性を打ち消さない (Issue #126)."""
+        template = self._mod(tmp_path)._build_html_template()
+        display_rule = template.index(".period-toggle,\n  .cooc-toggle {")
+        hidden_rule = template.index(".period-toggle[hidden] { display: none; }")
+        assert display_rule < hidden_rule
+
     def test_static_export_hides_toggle(self, tmp_path):
         """plan §3 Step 4 (reviewer iter1 #2): static export では toggle を hidden にする.
 
@@ -1033,8 +1061,8 @@ console.log(JSON.stringify({ hidden: toggleEl._attrs.hidden, savedHandlerWired: 
         # static export 経路で hidden 属性が立つこと
         assert out["hidden"] == "", f"static export で toggle に hidden 属性が立っていない: {out}"
 
-    def test_get_current_period_initial_value_is_all(self, tmp_path):
-        """plan §3 Step 4 (iter1 question #1): window.__period.getCurrentPeriod() で初期値 'all' が読める."""
+    def test_initial_period_matches_pressed_button_and_first_fetch(self, tmp_path):
+        """JS の初期値と初回の取得が、HTML で選択中のボタンと一致する (Issue #126)."""
         import subprocess
         import shutil
         node = shutil.which("node")
@@ -1052,14 +1080,15 @@ globalThis.document = {
   querySelector: () => null,
   addEventListener: () => {},
 };
-globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+const urls = [];
+globalThis.fetch = async (url) => { urls.push(url); return { ok: true, json: async () => ({}) }; };
 globalThis.EventSource = undefined;
 process.on("unhandledRejection", () => {});
 try { eval("(async function(){" + process.env.BUNDLE + "})();"); } catch (e) {}
 const initial = (typeof window.__period === "object" && typeof window.__period.getCurrentPeriod === "function")
   ? window.__period.getCurrentPeriod()
   : null;
-console.log(JSON.stringify({ initial }));
+setImmediate(() => console.log(JSON.stringify({ initial, urls })));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -1075,7 +1104,8 @@ console.log(JSON.stringify({ initial }));
         assert result.returncode == 0, f"node failed: stderr={result.stderr}"
         import json as _json
         out = _json.loads(result.stdout.strip().splitlines()[-1])
-        assert out["initial"] == "all", f"getCurrentPeriod() の初期値が 'all' でない: {out}"
+        assert [out["initial"]] == self._initially_pressed_periods(tmp_path)
+        assert out["urls"] == [f"/api/data?period={out['initial']}"]
 
     def test_sessions_header_has_empty_period_slot(self, tmp_path):
         """Sessions header に `data-period-slot="sessions"` の空 slot が居る (move 先)。
@@ -1337,13 +1367,13 @@ setImmediate(() => {
 
 
 class TestPeriodDriftGuardAndStaticExport:
-    """Step 7: drift guard (period 適用 12 field と全期間 5 field の boundary) + static export 不在 pin."""
+    """Step 7: drift guard (period 適用 field と全期間 field の boundary) + static export 不在 pin."""
 
     def _mod(self, tmp_path):
         return load_dashboard_module(tmp_path / "nonexistent.jsonl")
 
     def test_period_change_observably_shrinks_period_applied_set(self, tmp_path):
-        """period 切り替えで period 適用 12 field 側に差分が観測される (drift 観測点)."""
+        """period 切り替えで period 適用 field 側に差分が観測される (drift 観測点)."""
         mod = self._mod(tmp_path)
         events = _make_event_set_for_period_test(_FIXED_NOW)
         data_all = mod.build_dashboard_data(events, period="all", now=_FIXED_NOW)

@@ -222,6 +222,11 @@
       '<div class="row"><span class="k">' + r.k + '</span><span class="v">' + r.v + '</span></div>'
     ).join('');
     document.getElementById('dailySub').textContent = __periodBadge + days.length + ' days · ' + active + ' active';
+  } else {
+    document.getElementById('spark').innerHTML =
+      '<text x="400" y="88" font-size="13" fill="#7e8290" text-anchor="middle">no data</text>';
+    document.getElementById('sparkStats').innerHTML = '';
+    document.getElementById('dailySub').textContent = __periodBadge + '0 days · 0 active';
   }
 
   // ---- projects ----
@@ -254,7 +259,7 @@
   renderHourlyHeatmap(data.hourly_heatmap, __periodBadge);
 
   // ---- skill cooccurrence (Issue #59 / B1) ----
-  renderSkillCooccurrence(data.skill_cooccurrence, __periodBadge);
+  renderSkillCooccurrence(data.skill_cooccurrence, data.skill_cooccurrence_llm_only, __periodBadge);
 
   // ---- project × skill heatmap (Issue #59 / B2) ----
   renderProjectSkillMatrix(data.project_skill_matrix, __periodBadge);

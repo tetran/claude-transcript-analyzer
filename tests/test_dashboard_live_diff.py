@@ -23,6 +23,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import pytest
+
 from _dashboard_template_loader import load_assembled_template
 
 _TEMPLATE_DIR = Path(__file__).parent.parent / "dashboard" / "template"
@@ -1023,6 +1025,103 @@ class TestScheduleLoadAndRenderNode(unittest.TestCase):
 # ============================================================
 #  Phase 3: Static export と first-render では toast / highlight が出ない
 # ============================================================
+class TestPeriodChangeDuringFetchNode:
+    """Issue #126: 期間の違う応答どうしを比べて、過去の event を新着として通知しない。"""
+
+    # 応答を手動で返せる fetch を使い、`steps` を順に実行した後の通知を記録する。
+    _HARNESS = r"""
+process.on("unhandledRejection", (e) => { console.error(e); process.exit(1); });
+console.error = () => {};
+const store = {};
+const toasts = [];
+const bumped = [];
+function makeEl(id) {
+  if (!store[id]) {
+    store[id] = {
+      id, innerHTML: "", hidden: false, dataset: {}, style: {}, offsetWidth: 0,
+      set textContent(v) { if (id === "liveToast" && v) toasts.push(v); }, get textContent() { return ""; },
+      classList: { add(c) { if (c === "bumped") bumped.push(id); }, remove() {}, contains: () => false, toggle() {} },
+      setAttribute() {}, getAttribute: () => null, removeAttribute() {},
+      addEventListener(type, fn) { this["on" + type] = fn; }, removeEventListener() {}, appendChild() {},
+      querySelectorAll: () => [], querySelector: () => null, contains: () => false, closest: () => null,
+    };
+  }
+  return store[id];
+}
+const allButton = makeEl("btn-all");
+allButton.dataset.period = "all";
+globalThis.window = { addEventListener() {}, location: { hash: "" } };
+globalThis.document = {
+  body: { dataset: { activePage: "overview" }, classList: { add() {}, remove() {}, contains: () => false } },
+  getElementById: makeEl,
+  querySelectorAll: (sel) => sel === "#periodToggle button[data-period]" ? [allButton] : [],
+  querySelector: () => null,
+  addEventListener() {},
+};
+globalThis.EventSource = undefined;
+const requests = [];
+globalThis.fetch = (url) => new Promise((resolve, reject) => {
+  requests.push({
+    period: url.split("period=")[1],
+    respond: (total) => resolve({ json: async () => ({ total_events: total, period_applied: url.split("period=")[1] }) }),
+    fail: () => reject(new Error("fetch failed")),
+  });
+});
+const actions = {
+  selectAll: () => allButton.onclick({ currentTarget: allButton }),
+  refresh: () => { window.__liveDiff.scheduleLoadAndRender(); },
+  respond: (total) => requests[requests.length - 1].respond(total),
+  fail: () => requests[requests.length - 1].fail(),
+};
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+(async () => {
+  eval("(async function(){" + process.env.BUNDLE + "})();");
+  await settle();
+  for (const [name, arg] of JSON.parse(process.env.STEPS)) {
+    actions[name](arg);
+    await settle();
+  }
+  console.log(JSON.stringify({ toasts, bumped, periods: requests.map((r) => r.period) }));
+  process.exit(0);
+})();
+"""
+
+    def _run(self, steps):
+        node = shutil.which("node")
+        if node is None:
+            pytest.skip("node not available")
+        bundle = re.search(
+            r"<script>\n\(async function\(\)\{\n(.*)\}\)\(\);\n</script>", load_assembled_template(), re.S,
+        ).group(1)
+        result = subprocess.run(
+            [node, "-e", self._HARNESS],
+            env={**os.environ, "BUNDLE": bundle, "STEPS": json.dumps(steps)},
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    _WIDEN_BEFORE_FIRST_RESPONSE = [["selectAll", None], ["respond", 4], ["respond", 6]]
+
+    def test_widening_period_before_first_response_does_not_notify(self):
+        out = self._run(self._WIDEN_BEFORE_FIRST_RESPONSE)
+        assert out == {"toasts": [], "bumped": [], "periods": ["30d", "all"]}
+
+    def test_refresh_after_period_change_notifies_from_new_baseline(self):
+        out = self._run([*self._WIDEN_BEFORE_FIRST_RESPONSE, ["refresh", None], ["respond", 7]])
+        assert out["toasts"] == ["+1 event"]
+        assert "kpi-total" in out["bumped"]
+
+    def test_refresh_in_same_period_notifies(self):
+        out = self._run([["respond", 4], ["refresh", None], ["respond", 6]])
+        assert out["toasts"] == ["+2 events"]
+        assert "kpi-total" in out["bumped"]
+
+    def test_failed_fetch_in_same_period_accumulates_delta(self):
+        out = self._run([["respond", 4], ["refresh", None], ["fail", None], ["refresh", None], ["respond", 9]])
+        assert out["toasts"] == ["+5 events"]
+
+
 class TestStaticExportNoLiveBehavior:
     def test_static_export_does_not_show_toast(self):
         """render_static_html(data) の出力に id=\"liveToast\" 要素は存在するが

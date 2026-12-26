@@ -12,8 +12,9 @@
 
 ### `period` (optional)
 
-- 値: `"7d"` / `"30d"` / `"90d"` / `"all"` (default `"all"`)
-- `"all"` 以外を渡すと、Overview / Patterns / KPI counter の **12 field** が
+- 値: `"7d"` / `"30d"` / `"90d"` / `"all"` (default `"all"`)。
+  画面は初期値の `30d` を含めて常に明示して渡すので、この default は使わない
+- `"all"` 以外を渡すと、Overview / Patterns / Sessions / KPI counter の **15 field** が
   rolling window (`now - timedelta(days=N) <= ts <= now`) で切られた events から
   集計される。Quality / Surface の **5 field** は **常に全期間**
   (period 不変)。
@@ -25,11 +26,12 @@
   pairing semantics (旧 event。ID があれば ID で対応付ける) を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
   period boundary 跨ぎで silent drift しないことを保証するため。
 
-### Period 適用 scope (14 field)
+### Period 適用 scope (15 field)
 
 - KPI counter: `total_events` / `skill_kinds_total` / `subagent_kinds_total` / `project_total`
 - Overview: `skill_ranking` / `subagent_ranking` / `daily_trend` / `project_breakdown`
-- Patterns: `hourly_heatmap` / `skill_cooccurrence` / `project_skill_matrix`
+- Patterns: `hourly_heatmap` / `skill_cooccurrence` / `skill_cooccurrence_llm_only`
+  (Issue #98 / v0.8.8〜) / `project_skill_matrix`
 - Sessions: `session_breakdown` (Issue #99 / v0.8.0〜)
 - Overview: `model_distribution` (Issue #106 / v0.8.0〜)
 - Sessions: `session_stats` (Issue #114 / v0.8.1〜) — 4 sub-field
@@ -69,6 +71,7 @@
   "project_breakdown":     [...],
   "hourly_heatmap":          { ... },
   "skill_cooccurrence":      [...],
+  "skill_cooccurrence_llm_only": [...],
   "project_skill_matrix":    { ... },
   "subagent_failure_trend":              [...],
   "compact_density":         { ... },
@@ -311,6 +314,16 @@ workflow 発見が主目的のため、session 内で同じ pair が複数回ト
 invocation 単位の共起が必要になったら `skill_cooccurrence_invocations` を additive
 で新設する。本フィールド名に単位を含めない選択は YAGNI 採用 — 単一の単位で十分な
 うちは現名が読みやすい。
+
+## `skill_cooccurrence_llm_only` (Issue #98, v0.8.8〜)
+
+`skill_cooccurrence` から手動起動分 (`user_slash_command`) を除いた版。共起マトリクスの
+トグルで「手動起動を除く」を選ぶと描画される。
+
+- 対象 event_type: `skill_tool` のみ (失敗した呼び出しも含む)
+- 要素の形、count の単位、sort、最大 100 pair の cap、period の適用は `skill_cooccurrence` と同じ
+- 両方を server で集計する。`skill_cooccurrence` は上位 100 pair で切った後の配列なので、
+  browser 側で手動起動分を除いても、cap で落ちた pair は戻らない
 
 ## `project_skill_matrix` (Issue #59, v0.7.0〜)
 

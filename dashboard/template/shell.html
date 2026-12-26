@@ -48,9 +48,9 @@ __INCLUDE_STYLES__
       <div class="period-toggle-slot" data-period-slot="overview">
         <div class="period-toggle" id="periodToggle" role="group" aria-label="集計期間">
           <button type="button" data-period="7d" aria-pressed="false">7d</button>
-          <button type="button" data-period="30d" aria-pressed="false">30d</button>
+          <button type="button" data-period="30d" aria-pressed="true">30d</button>
           <button type="button" data-period="90d" aria-pressed="false">90d</button>
-          <button type="button" data-period="all" aria-pressed="true">全期間</button>
+          <button type="button" data-period="all" aria-pressed="false">全期間</button>
         </div>
       </div>
     </header>
@@ -222,19 +222,25 @@ __INCLUDE_STYLES__
               <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-cooc" data-help-id="hp-cooc">?</button>
               <span class="help-pop" id="hp-cooc" role="tooltip" data-place="right">
                 <span class="pop-ttl">Skill 同時利用</span>
-                <span class="pop-body">同じセッション内で一緒に使われた skill / slash command のペアを集計。<strong>カウント単位はセッション数</strong> (同一セッション内の重複呼び出しは 1 とみなす)。subagent は対象外。多い順に上位 100 ペアを表示。</span>
+                <span class="pop-body">同じセッション内で一緒に使われた skill / slash command のペアを集計。<strong>カウント単位はセッション数</strong> (同一セッション内の重複呼び出しは 1 とみなす)。subagent は対象外。「手動起動を除く」を選ぶと、slash command で手動起動した分を除き、LLM が <code>Skill</code> ツールで呼び出した分だけで集計する。どちらも多い順に上位 100 ペアを表示。</span>
               </span>
             </span>
           </div>
           <span class="sub" id="patterns-cooccurrence-sub"></span>
         </div>
         <div class="panel-body">
-          <table class="cooc-table" id="patterns-cooccurrence">
-            <thead>
-              <tr><th>Skill A</th><th>Skill B</th><th class="num">Sessions</th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+          <div class="cooc-toggle" id="coocToggle" role="group" aria-label="手動起動の集計">
+            <button type="button" data-cooc-manual="include" aria-pressed="true">手動起動を含む</button>
+            <button type="button" data-cooc-manual="exclude" aria-pressed="false">手動起動を除く</button>
+          </div>
+          <div class="cooc-scroll">
+            <table class="cooc-table" id="patterns-cooccurrence">
+              <thead>
+                <tr><th>Skill A</th><th>Skill B</th><th class="num">Sessions</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -577,7 +583,7 @@ __INCLUDE_STYLES__
         <span class="meta-item"><span class="k">最終更新</span><span class="v" id="lastRx">—</span></span>
       </div>
       <div class="credits">
-        <span class="accent">claude-transcript-analyzer</span> · v0.8.7<span class="sep">·</span>stdlib only · no third-party js
+        <span class="accent">claude-transcript-analyzer</span> · v0.8.8<span class="sep">·</span>stdlib only · no third-party js
       </div>
     </footer>
   </div>

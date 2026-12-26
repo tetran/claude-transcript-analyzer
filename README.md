@@ -113,13 +113,13 @@ cat ~/.claude/transcript-analyzer/server.json
 
 7 個の KPI カード (events / skills / subagents / projects / sessions / resume rate / compact) +
 スキル / Subagent 利用ランキング + 日別利用件数の推移 + プロジェクト分布 + モデル分布（fable / opus / sonnet / haiku のメッセージ数・コスト内訳）。
-右上の期間トグル (7d / 30d / 90d / 全期間) で集計レンジを切り替えられる。
+右上の期間トグル (7d / 30d / 90d / 全期間) で集計レンジを切り替えられる（既定は 30d）。
 
 ![Overview tab](docs/assets/screenshots/01-overview.png)
 
 #### Patterns — 利用パターン
 
-時間帯ヒートマップ（曜日 × 時間帯） + スキル共起マトリクス（同セッション内の skill ペア）+
+時間帯ヒートマップ（曜日 × 時間帯） + スキル共起マトリクス（同セッション内の skill ペア。手動起動分を除く表示に切り替え可）+
 プロジェクト × スキル ヒートマップ。"いつ" / "誰と一緒に" / "どこで" 使われているかを可視化する。
 
 ![Patterns tab](docs/assets/screenshots/02-patterns.png)
@@ -157,6 +157,7 @@ description が弱くて LLM が「思いつけない」skill や、書いたま
 
 サーバー不要のスタンドアロン HTML ファイルを `~/.claude/transcript-analyzer/report.html` に生成する。
 ブラウザで直接開けるほか、オフラインで共有・アーカイブするのにも使える。
+期間トグルはなく、記録されている全期間を集計する。
 出力先を変更したい場合は `--output /path/to/report.html` を渡す。
 
 archive を含めて全期間で生成したい場合は `--include-archive` を渡す（default は hot tier のみ）：

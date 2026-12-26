@@ -1,3 +1,9 @@
+  /* visibility: hidden では閉じた popup もページの幅に数えられ、狭い画面で横に
+     はみ出すため、閉じている間は配置から外す (Issue #180)。 */
+  @media (max-width: 720px) {
+    section[data-page="patterns"] .help-host:not(:hover) > .help-pop:not([data-open="true"]) { display: none; }
+  }
+
   /* ---------- hourly heatmap (Issue #58) ---------- */
   /* 7 weekday rows × 24 hour cols + 1 列の row label。ヘッダ軸 (00..23) は contents 子。 */
   .heatmap {
@@ -7,6 +13,11 @@
     margin-top: 8px;
     font-family: var(--ff-mono);
     font-size: 10.5px;
+  }
+  /* cell の最小幅 (24 列) が panel に収まらない幅では、ページではなく panel の中で
+     スクロールする (Issue #180)。 */
+  @media (max-width: 720px) {
+    .heatmap { overflow-x: auto; }
   }
   .heatmap-col-axis {
     display: contents;
@@ -36,6 +47,11 @@
     outline: 2px solid var(--peri);
     outline-offset: 1px;
   }
+  /* スクロール領域の端に揃った cell でも outline が切れないよう、内側に描く。 */
+  @media (max-width: 720px) {
+    .heatmap-cell:hover,
+    .heatmap-cell:focus-visible { outline-offset: -2px; }
+  }
   .heatmap-legend {
     display: flex;
     align-items: center;
@@ -55,6 +71,9 @@
   .data-tip[data-kind="heatmap"] { border-left-color: var(--mint); }
 
   /* ---------- skill cooccurrence (Issue #59 / B1) ---------- */
+  /* ボタンの見た目は 30_pages.css で期間トグルと共有する (Issue #98)。 */
+  .cooc-toggle { margin-bottom: 8px; }
+  .cooc-scroll { overflow-x: auto; }
   .cooc-table {
     width: 100%;
     border-collapse: collapse;

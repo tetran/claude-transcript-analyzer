@@ -142,6 +142,7 @@ hashchange listener を 1 本持つ。router IIFE は先に登録されている
   右側 (auto) カラムに `<div class="period-toggle-slot" data-period-slot="<page>">` を置く。
   toggle DOM (`<div id="periodToggle">`) は **1 つだけ** で、初期配置は Overview slot に居る。
   4 ボタン (`data-period="7d|30d|90d|all"`) で `aria-pressed` で active 表現。
+  初期値は `30d` (Issue #126 / v0.8.8〜)。
 - **Page 切替時の DOM move**: `05_period.js` の `movePeriodToggleToActivePage()` が
   hashchange listener で active page slot に DOM を `appendChild` で move する
   (1 DOM 維持 / state sync 不要)。router IIFE (`00_router.js`) の hashchange listener
@@ -158,11 +159,22 @@ hashchange listener を 1 本持つ。router IIFE は先に登録されている
 - **Fetch 経路**: `20_load_and_render.js` の fetch URL は毎呼び出し時に
   `'/api/data?period=' + encodeURIComponent(getCurrentPeriod())` で組み立てる
   (call-time lookup で SSE refresh も新 period で走る = race-free)。
-- **永続化なし**: reload で `'all'` にリセットされる仕様 (URL hash 同期 / localStorage
+- **永続化なし**: reload で `'30d'` にリセットされる仕様 (URL hash 同期 / localStorage
   保存は本 issue scope 外、将来 issue で再検討)。
 - **Static export**: `render_static_html` 経路 (`window.__DATA__` 既存) では
   `wirePeriodToggle()` の冒頭で toggle に `hidden` 属性を立てて click bind を skip
-  する (server を経由しないので period 切り替え自体に意味がない)。
+  する (server を経由しないので period 切り替え自体に意味がない)。集計は常に全期間。
 - **Badge 表示**: response の `period_applied !== 'all'` のとき Overview の
   `dailySub` / `skillSub` / `subSub` / `projSub` と Patterns 3 sub に
   `<period> 集計 · ` を additive prefix。`'all'` のときは prefix なし (現状互換)。
+
+### 共起マトリクスのトグル (Issue #98, v0.8.8〜)
+
+- **配置**: Patterns の「Skill 同時利用マトリクス」panel の表の上。2 ボタン
+  (`data-cooc-manual="include|exclude"`、表示は「手動起動を含む」「手動起動を除く」)。
+  見た目と `aria-pressed` による状態表示は期間トグルと同じ
+- **既定**: 手動起動を含む (`skill_cooccurrence`)。除くを選ぶと `skill_cooccurrence_llm_only` を描画する
+- **切り替え**: 再 fetch せず、直近に受け取ったデータで描き直す。このため static export でも動く。
+  表、sub の件数、空のときの `no data` が選択に連動する
+- **State**: `30_renderers_patterns.js` の closure-private `__coocManual`。live refresh と期間の
+  切り替えでは維持し、reload で既定に戻る (永続化なし)
