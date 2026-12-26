@@ -40,25 +40,37 @@ const buttons = ["include", "exclude"].map((value) => {
   btn._attrs["aria-pressed"] = String(value === "include");
   return btn;
 });
+const periodButton = makeEl("btn-7d");
+periodButton.dataset.period = "7d";
+const hashListeners = [];
 let served = cfg.data;
 let fetchCount = 0;
-globalThis.window = { addEventListener() {}, location: { hash: "" } };
+let lastUrl = null;
+globalThis.window = {
+  addEventListener(type, fn) { if (type === "hashchange") hashListeners.push(fn); },
+  location: { hash: "" },
+};
 if (cfg.isStatic) window.__DATA__ = cfg.data;
 globalThis.document = {
   body: { dataset: { activePage: "patterns" }, classList: { add() {}, remove() {}, contains: () => false } },
   getElementById: makeEl,
-  querySelectorAll: (sel) => sel.includes("data-cooc-manual") ? buttons : [],
+  querySelectorAll: (sel) => {
+    if (sel.includes("data-cooc-manual")) return buttons;
+    return sel === "#periodToggle button[data-period]" ? [periodButton] : [];
+  },
   querySelector: (sel) => sel === "#patterns-cooccurrence tbody" ? makeEl("cooc-tbody") : null,
   createElement: () => makeEl("__el_" + Math.random()),
   createElementNS: () => makeEl("__el_" + Math.random()),
   addEventListener() {},
 };
-globalThis.fetch = async () => { fetchCount += 1; return { ok: true, json: async () => served }; };
+globalThis.fetch = async (url) => { fetchCount += 1; lastUrl = url; return { ok: true, json: async () => served }; };
 globalThis.EventSource = undefined;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 const actions = {
   click: (value) => { const btn = makeEl("btn-" + value); btn.onclick({ currentTarget: btn }); },
   refresh: (data) => { served = data; return window.__liveDiff.scheduleLoadAndRender(); },
+  selectPeriod: (data) => { served = data; periodButton.onclick({ currentTarget: periodButton }); },
+  navigate: (page) => { document.body.dataset.activePage = page; hashListeners.forEach((fn) => fn()); },
 };
 const snapshot = () => ({
   rows: (makeEl("cooc-tbody").innerHTML.match(/aria-label="[^"]*"/g) || []).map((s) => s.slice(12, -1)),
@@ -66,6 +78,7 @@ const snapshot = () => ({
   sub: makeEl("patterns-cooccurrence-sub").textContent,
   pressed: buttons.filter((b) => b._attrs["aria-pressed"] === "true").map((b) => b.dataset.coocManual),
   fetchCount,
+  lastUrl,
 });
 (async () => {
   eval("(async function(){" + process.env.BUNDLE + "})();");
@@ -110,6 +123,8 @@ def _run(steps, *, data=None, is_static=False):
 
 _INCLUDED_ROWS = ["/x ⨉ a: 5 sessions", "a ⨉ b: 2 sessions"]
 _LLM_ONLY_ROWS = ["a ⨉ b: 2 sessions"]
+_UPDATED_LLM_ONLY = [{"pair": ["a", "c"], "count": 1}]
+_UPDATED_LLM_ONLY_ROWS = ["a ⨉ c: 1 sessions"]
 
 
 class TestCooccurrenceToggleBehavior:
@@ -134,12 +149,28 @@ class TestCooccurrenceToggleBehavior:
         assert excluded["empty"]
         assert excluded["sub"] == "0 pairs (top 100)"
 
-    def test_selection_survives_refresh_and_period_change(self):
-        refreshed = _data(_INCLUDED, [{"pair": ["a", "c"], "count": 1}], period="7d")
-        *_, after = _run([["click", "exclude"], ["refresh", refreshed]])
-        assert after["rows"] == ["a ⨉ c: 1 sessions"]
+    def test_selection_survives_live_refresh(self):
+        *_, after = _run([["click", "exclude"], ["refresh", _data(_INCLUDED, _UPDATED_LLM_ONLY)]])
+        assert after["rows"] == _UPDATED_LLM_ONLY_ROWS
+        assert after["pressed"] == ["exclude"]
+
+    def test_selection_survives_period_button_click(self):
+        *_, after = _run([["click", "exclude"], ["selectPeriod", _data(_INCLUDED, _UPDATED_LLM_ONLY, period="7d")]])
+        assert after["lastUrl"] == "/api/data?period=7d"
+        assert after["rows"] == _UPDATED_LLM_ONLY_ROWS
         assert after["sub"] == "7d 集計 · 1 pairs (top 100)"
         assert after["pressed"] == ["exclude"]
+
+    def test_selection_survives_refresh_on_another_page(self):
+        *_, on_quality, back = _run([
+            ["click", "exclude"],
+            ["navigate", "quality"],
+            ["refresh", _data(_INCLUDED, _UPDATED_LLM_ONLY)],
+            ["navigate", "patterns"],
+        ])
+        assert on_quality["rows"] == _LLM_ONLY_ROWS  # 別ページの表示中は描き直さない
+        assert back["rows"] == _UPDATED_LLM_ONLY_ROWS
+        assert back["pressed"] == ["exclude"]
 
     def test_switch_keeps_period_badge(self):
         _, excluded = _run([["click", "exclude"]], data=_data(_INCLUDED, _LLM_ONLY, period="30d"))
