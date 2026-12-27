@@ -48,7 +48,6 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 10c95547d2c6: Issue #179 データの無い期間の日別利用件数
 # - f10bc7e3abc1: Issue #180 狭い画面で Patterns と help popup を画面内に収める
 # - fd84af306567: v0.8.8 release / footer bump
-# - 0d97ce37f269: Issue #184 Quality タブの削除
 EXPECTED_TEMPLATE_SHA256 = "0d97ce37f269ab3b24bc76b4d3be693c59cd4c24b504dc5501ce35eee8ed08be"
 
 
@@ -93,7 +92,7 @@ def test_html_template_contains_critical_dom_anchors(tmp_path):
     mod = _load_dashboard_module(tmp_path)
     html = mod._HTML_TEMPLATE  # pylint: disable=protected-access
 
-    # 4 ページ section (Issue #184 で quality 削除)
+    # 4 ページ section
     for page in ("overview", "patterns", "surface", "sessions"):
         assert f'data-page="{page}"' in html, f"page section '{page}' が消えている"
 

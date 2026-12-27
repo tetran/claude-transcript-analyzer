@@ -117,8 +117,8 @@ kill $(jq -r .pid ~/.claude/transcript-analyzer/server.json)
   テーブル + `applyRoute(rawHash)` + `hashchange` listener。SSE refresh 経路と
   独立して動作（Overview 以外のページ表示中も `loadAndRender()` は走り続け、
   戻ってきたときに最新データが見える）
-- **不正 hash fallback**: 未知 hash (`#/foo`, percent-encoded, `#` 単体。
-  v0.8.9 で削除した `#/quality` も含む) は `'overview'` に倒れる
+- **不正 hash fallback**: 未知 hash (`#/foo`, percent-encoded, `#` 単体) は
+  `'overview'` に倒れる
 - **`body[data-active-page="<page>"]`**: 各 widget renderer が
   `if (document.body.dataset.activePage !== '<page>') return;` で page-scoped
   early-out できるよう active page 名を expose

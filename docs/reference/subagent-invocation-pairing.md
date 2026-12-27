@@ -122,7 +122,7 @@ sequential pairing:
   start[1] (W2) ← (no stop)            → W2 に failure 無し (誤)
 ```
 
-合計 failure_count は保存されるが、時間で区切った集計では **時間バケット帰属が壊れる**。週次の failure trend (Issue #60 で追加、#184 で削除) の Codex Round 2 で発覚。trend が無くなった今も、期間切替 (`_filter_events_by_period`) が同じ対応付けを使うため、取り違えると別の期間の stop を取り込む。
+合計 failure_count は保存されるが、時間で区切った集計では **時間バケット帰属が壊れる**。期間切替 (`_filter_events_by_period`) も同じ対応付けを使うため、取り違えると別の期間の stop を取り込む。
 
 ### Timestamp-window pairing で fix
 
@@ -130,9 +130,7 @@ sequential pairing:
 
 ### 共有 helper `_pair_invocations_with_stops`
 
-当時は `_process_bucket()` と、週次 trend 用の `_bucket_invocation_records()` (Issue #184 で削除) の **両方** が start↔stop ペアリングを必要としていた。Round 1 では「drift guard test (`test_failure_count_matches_metrics_failure_count`)」で 2 関数の出力一致を 固定していたが、**両方が同じバグを抱えていた** ため drift guard は何も catch しなかった (drift guard は drift を検出するが drift を防がない)。
-
-Refactor: `_pair_invocations_with_stops(invocations, stops)` を抽出し `[(invocation, paired_stop_or_None), ...]` を返す single source of truth に。 両 consumer がこれを呼ぶ構造にして、drift 自体を不可能にした。現在の consumer は `_process_bucket()` と `dashboard/aggregate.py:_filter_events_by_period()`。
+`_process_bucket()` と `dashboard/aggregate.py:_filter_events_by_period()` の **両方** が start↔stop ペアリングを必要とする。`_pair_invocations_with_stops(invocations, stops)` が `[(invocation, paired_stop_or_None), ...]` を返す single source of truth で、両 consumer がこれを呼ぶことで drift 自体を起こせなくしている。出力の一致を drift guard test で固定するだけでは、両方が同じバグを抱えていると検出できない。
 
 ### 教訓
 
@@ -171,7 +169,7 @@ result.append(inv.get("start") or inv["lifecycle"])
 
 ### Week-bucketing は lifecycle 優先
 
-時刻バケッティング (週境界、時刻ヒートマップ) では `lifecycle.timestamp` の方が「開始時刻」として正しい。週次 trend (Issue #184 で削除) は `lifecycle or start` の順に選んでいた。**週境界をまたぐ pair** (Sun 23:59 lifecycle + Mon 00:00 PostToolUse) は週 N に bucket されるべきで、 `start` 優先だと週 N+1 に誤分類される。開始時刻で区切る集計を新しく書くときも同じ順にする。
+時刻バケッティング (週境界、時刻ヒートマップ) では `lifecycle.timestamp` の方が「開始時刻」として正しい。開始時刻で区切る集計では `lifecycle or start` の順に選ぶ。**週境界をまたぐ pair** (Sun 23:59 lifecycle + Mon 00:00 PostToolUse) は週 N に bucket されるべきで、 `start` 優先だと週 N+1 に誤分類される。
 
 ### `subagent_lifecycle_start` は `duration_ms` を持たない
 

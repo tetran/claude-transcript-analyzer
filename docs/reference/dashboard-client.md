@@ -168,9 +168,9 @@ paint がそのまま固定。
 を返さない (API minimal)。client が **calendar gap を可視化するために axis
 densify** する責務を持つ — 怠ると無観測週が消えて時間軸が嘘をつく。
 
-### Bug 例 (Issue #60 で踏んだ)
+### Bug 例
 
-週次の `subagent_failure_trend` (Issue #184 で削除) で起きた過去の事例。日別グラフにも同じ規則が当てはまる。
+週ごとの折れ線を例にする。日別グラフにも同じ規則が当てはまる。
 
 ```javascript
 // ❌ NG — 観測のみで axis を作る

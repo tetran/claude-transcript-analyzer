@@ -53,7 +53,7 @@ def _extract_footer(template: str) -> str:
 # ============================================================
 class TestRouterShellStructure:
     def test_template_has_exactly_four_page_nav_links(self):
-        """nav は Overview / Patterns / Surface / Sessions の 4 タブだけ (Issue #184 で Quality を削除)"""
+        """nav は Overview / Patterns / Surface / Sessions の 4 タブだけ"""
         links = re.findall(r'<a href="([^"]*)" data-page-link="([^"]*)"', _load_template())
         assert links == [('#/', 'overview'), ('#/patterns', 'patterns'),
                          ('#/surface', 'surface'), ('#/sessions', 'sessions')]
@@ -137,7 +137,7 @@ class TestRouterBehavior:
         ("#/patterns", "patterns"),
         ("#/surface", "surface"),
         ("#/sessions", "sessions"),
-        ("#/quality", "overview"),  # Issue #184 で消したページの古いブックマーク
+        ("#/quality", "overview"),
         ("#/unknown", "overview"),
     ])
     def test_hash_selects_page(self, hash_, page):

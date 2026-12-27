@@ -207,7 +207,7 @@ def test_skill_kinds_total_matches_aggregate_skills_when_below_cap(self):
 | **Full-period (3)** — Surface | `skill_invocation_breakdown`, `skill_lifecycle` (`first_seen`/`last_seen` は lifetime 必須), `skill_hibernating` | 観測窓不変。filter すると意味が壊れる |
 | **Filtering-N/A (3)** — metadata | `last_updated`, `health_alerts`, `period_applied` (echo 用追加 field) | response metadata、filter とは独立 |
 
-判定ルール: **集計の cardinal 単位が period より粗いものは full-period 群**。週ごとの集計を 7d 窓で出すと 1〜2 点しか残らず、推移として読めない、が典型 (Issue #184 で削除した `subagent_failure_trend` がこの理由で full-period だった)。
+判定ルール: **集計の cardinal 単位が period より粗いものは full-period 群**。週ごとの集計を 7d 窓で出すと 1〜2 点しか残らず、推移として読めない、が典型。
 
 ### Two-flavor 規約: `_raw` と `_usage` を別変数に
 

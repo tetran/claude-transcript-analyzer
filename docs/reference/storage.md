@@ -80,16 +80,12 @@ Fingerprint collision が **既存 archive と新 event** の間で発生した�
 `reports/summary.py`...)。**naive datetime (tz 無し) の扱いを
 全 aggregator で揃えないと、同じ入力に対して divergent 出力** を出す。
 
-### 過去に起きたミスマッチ (Issue #71 で解消)
-
-- subagent の週次 failure trend (Issue #184 で削除): naive を **UTC として扱っていた** (`replace(tzinfo=UTC)`)
-- `aggregate_hourly_heatmap`: naive を **silent skip** していた (「hooks は必ず +HH:MM 付き」前提)
+### 扱いが揃わないと起きること
 
 通常運用 (live hook path) では hook が tz-aware ISO を必ず書くので問題は
 起きない。しかし `scripts/rescan_transcripts.py --append` が古い transcript
-の naive timestamp を再注入すると、**heatmap が落とした event が failure
-trend には残る** という divergence が発生した (Codex Round 2 P2)。現在は heatmap も
-naive を UTC として扱う。
+の naive timestamp を再注入すると、naive を **silent skip** する aggregator
+だけが event を落とし、**UTC として扱う** aggregator と件数が食い違う。
 
 ### 規律
 
