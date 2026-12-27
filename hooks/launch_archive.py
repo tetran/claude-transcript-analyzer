@@ -192,14 +192,19 @@ def _spawn_archive_job() -> Optional[object]:
     )
 
 
-def main() -> int:
-    """launcher のエントリポイント。常に 0 を返す (silent fail)。"""
+def handle(_data: dict) -> None:
+    """必要なら archive job を起動する。例外は外に出さない (silent fail)。"""
     try:
         now = datetime.now(timezone.utc)
         if _needs_archive(STATE_FILE, now):
             _spawn_archive_job()
     except Exception:  # pylint: disable=broad-except
         pass
+
+
+def main() -> int:
+    """launcher のエントリポイント。常に 0 を返す。"""
+    handle({})
     return 0
 
 

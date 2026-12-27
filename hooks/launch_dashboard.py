@@ -36,8 +36,8 @@ Issue #34: 起動 URL を **systemMessage で即時通知** する経路を追�
 - 子サーバーの stdin/stdout/stderr は DEVNULL でリダイレクトし親 hook の pipe を引き継がない
   (親 launcher の stdout は systemMessage 経路でのみ使用 / 例外時は silent)
 - `_server_is_alive()` は **ピュア** (副作用なし)。zombie cleanup は
-  `_remove_stale_server_json()` に分離し `main()` で明示呼び出し
-- `_spawn_server()` は `Optional[Popen]` を返す。Popen 失敗時は None。main() は
+  `_remove_stale_server_json()` に分離し `_ensure_dashboard()` で明示呼び出し
+- `_spawn_server()` は `Optional[Popen]` を返す。Popen 失敗時は None。`_ensure_dashboard()` は
   None のとき poll を呼ばずに silent return (Issue #34 Proposal 1: stale json 誤読防止)
 - spawn 後の URL 取得は `_wait_for_self_server_json_url(self_pid)` で
   `info.pid == self_pid` 一致確認 (自分が spawn した子の json か検証)
@@ -182,7 +182,7 @@ def _server_is_alive() -> bool:
     if not isinstance(pid, int) or not isinstance(url, str) or not url:
         return False
     if not is_pid_alive(pid):
-        return False  # 副作用なし: 削除は _remove_stale_server_json() / main() で行う
+        return False  # 副作用なし: 削除は _remove_stale_server_json() / _ensure_dashboard() で行う
     # pid alive 確定。healthz をリトライしてみるが、結果に関わらず True 返却
     # (race window 吸収 + 二重起動防止)。
     _healthz_ok_with_retry(url)
@@ -193,7 +193,7 @@ def _remove_stale_server_json() -> bool:
     """**dead pid** のときだけ server.json を削除する。返り値は実際に削除したか。
 
     `_server_is_alive` から副作用を分離した zombie cleanup (claude[bot] #5 対応)。
-    `main()` から `_server_is_alive()` が False を返した直後に明示的に呼ばれる。
+    `_ensure_dashboard()` から `_server_is_alive()` が False を返した直後に明示的に呼ばれる。
 
     - alive pid → 何もしない (False)
     - dead pid → 削除 (True)
@@ -219,7 +219,7 @@ def _remove_stale_server_json() -> bool:
 def _spawn_server() -> Optional[subprocess.Popen]:
     """`dashboard/server.py` を fork-and-detach で起動。Popen を返す。失敗時 None。
 
-    Issue #34 Proposal 1: 戻り値で `Popen` を返すことで、main() 側で `proc is None`
+    Issue #34 Proposal 1: 戻り値で `Popen` を返すことで、_ensure_dashboard() 側で `proc is None`
     のとき poll を呼ばずに silent return できる (古い server.json の誤読防止)。
 
     OS 別 detach 経路は `analyzer.platform.process.spawn_detached` に集約済み
@@ -252,6 +252,15 @@ def _maybe_log_debug_event(name) -> None:
         pass
 
 
+def _known_event_name(raw_name) -> Optional[str]:
+    """payload の `hook_event_name` を検証する。文字列でない値 / 未知値 → None。"""
+    if not isinstance(raw_name, str):
+        return None
+    name = raw_name.strip()
+    _maybe_log_debug_event(name)
+    return name if name in _EXPECTED_HOOK_EVENTS else None
+
+
 def _read_hook_event_name() -> Optional[str]:
     """sys.stdin の先頭 `_HOOK_PEEK_BYTES` を peek + regex で `hook_event_name` 抽出。
 
@@ -279,25 +288,17 @@ def _read_hook_event_name() -> Optional[str]:
         return None
     match = _HOOK_EVENT_RE.search(head)
     if match:
-        name = match.group(1).strip()
-    else:
-        # codex Finding A: 4KB に収まらなかった → 残りを読んで full parse (rare path)
-        try:
-            rest = sys.stdin.read()
-        except Exception:  # pylint: disable=broad-except
-            rest = ""
-        try:
-            data = json.loads(head + (rest or ""))
-        except (ValueError, json.JSONDecodeError):
-            return None
-        if not isinstance(data, dict):
-            return None
-        raw_name = data.get("hook_event_name")
-        if not isinstance(raw_name, str):
-            return None
-        name = raw_name.strip()
-    _maybe_log_debug_event(name)
-    return name if name in _EXPECTED_HOOK_EVENTS else None
+        return _known_event_name(match.group(1))
+    # codex Finding A: 4KB に収まらなかった → 残りを読んで full parse (rare path)
+    try:
+        rest = sys.stdin.read()
+    except Exception:  # pylint: disable=broad-except
+        rest = ""
+    try:
+        data = json.loads(head + (rest or ""))
+    except Exception:  # pylint: disable=broad-except
+        return None
+    return _known_event_name(data.get("hook_event_name")) if isinstance(data, dict) else None
 
 
 def _emit_dashboard_message(url: str) -> None:
@@ -334,25 +335,23 @@ def _wait_for_self_server_json_url(self_pid: int) -> Optional[str]:
     return None
 
 
-def main() -> int:
-    """launcher のエントリポイント。常に 0 を返す（silent fail）。
+def _ensure_dashboard(event: Optional[str]) -> None:
+    """未起動なら起動し、必要なら URL を通知する。例外は外に出さない（silent fail）。
 
-    フロー (Issue #34 拡張):
-        event = _read_hook_event_name()  # 未知値 / 不在は None (silent path に倒す)
+    フロー (Issue #34 拡張。event が None なら silent path に倒す):
         if _server_is_alive():
             # 既起動: SessionStart のみ URL 再表示
             if event == "SessionStart":
                 emit (info["url"])
-            return 0
+            return
         _remove_stale_server_json()
         proc = _spawn_server()
-        if proc is None: return 0  # Popen 失敗 → silent (poll を呼ばない)
-        if event is None: return 0  # 直叩き or 未知 event → silent
+        if proc is None: return  # Popen 失敗 → silent (poll を呼ばない)
+        if event is None: return  # 直叩き or 未知 event → silent
         url = _wait_for_self_server_json_url(proc.pid)
         if url: emit (url)
     """
     try:
-        event = _read_hook_event_name()
         if _server_is_alive():
             if event == "SessionStart":
                 # Issue #34 codex P2 対応: `_server_is_alive()` は pid alive + healthz fail
@@ -364,21 +363,30 @@ def main() -> int:
                     url = info.get("url")
                     if isinstance(url, str) and url and _healthz_ok(url):
                         _emit_dashboard_message(url)
-            return 0
+            return
         _remove_stale_server_json()
         proc = _spawn_server()
         if proc is None:
             # Popen 失敗 → silent (古い server.json の誤読を構造的に避ける)
-            return 0
+            return
         if event is None:
             # hook 経由でない直叩き or 未知 event → silent
-            return 0
+            return
         url = _wait_for_self_server_json_url(proc.pid)
         if url:
             _emit_dashboard_message(url)
     except Exception:  # pylint: disable=broad-except
         # どんな想定外例外でも Claude Code をブロックしない (Issue #14 AC)
         pass
+
+
+def handle(data: dict) -> None:
+    _ensure_dashboard(_known_event_name(data.get("hook_event_name")))
+
+
+def main() -> int:
+    """launcher のエントリポイント。常に 0 を返す。"""
+    _ensure_dashboard(_read_hook_event_name())
     return 0
 
 
