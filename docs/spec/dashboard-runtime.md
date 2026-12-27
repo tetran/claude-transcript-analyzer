@@ -90,7 +90,7 @@ kill $(jq -r .pid ~/.claude/transcript-analyzer/server.json)
 
 ## ダッシュボード複数ページ構成
 
-ダッシュボードは **ハッシュベース router で 5 ページ** に分割。
+ダッシュボードは **ハッシュベース router で 4 ページ** に分割。
 
 ### ページ構成
 
@@ -98,13 +98,12 @@ kill $(jq -r .pid ~/.claude/transcript-analyzer/server.json)
 |------|-----------|------|----------|
 | `#/` | `overview` | Overview | KPI / skill ranking / subagent ranking / project breakdown / daily trend / health alerts / モデル分布 (Issue #106) |
 | `#/patterns` | `patterns` | Patterns | 利用パターン (時間帯 / 共起 / project×skill) |
-| `#/quality` | `quality` | Quality | 実行品質と摩擦シグナル (compact / percentile) |
 | `#/surface` | `surface` | Surface | スキル surface (発見性 / 想起性) |
 | `#/sessions` | `sessions` | Sessions | session 単位の token / 推計コスト / model 内訳 / service_tier (Issue #103)。`assistant_usage` event を 1 件も持たない session は除外 (`<synthetic>` は数えない。Issue #109 / #149、panel sub は「有効セッション」表記) |
 
 ### 共通 chrome と Overview 専用 chrome の分離
 
-- **共通頂部 nav** (`<nav class="page-nav">`): 5 タブ。`.app` 直下、全ページに表示
+- **共通頂部 nav** (`<nav class="page-nav">`): 4 タブ。`.app` 直下、全ページに表示
 - **共通 footer** (`<footer class="app-footer">`): conn-status / lastRx /
   クレジット行。全ページに表示（接続バッジは Overview 以外のページからも見える）
 - **Overview 専用 header** (`<header class="header">`): h1「Claude Code Usage
@@ -112,14 +111,14 @@ kill $(jq -r .pid ~/.claude/transcript-analyzer/server.json)
 
 ### Router の動作仕様
 
-- **DOM 構造**: 5 つの `<section data-page="...">` を DOM に常駐させ、`hidden`
+- **DOM 構造**: 4 つの `<section data-page="...">` を DOM に常駐させ、`hidden`
   属性切替でページ表示を切り替える（DOM tree から削除しない）
 - **router IIFE**: `<script>` ブロック内に独立した IIFE で実装。`HASH_TO_PAGE`
   テーブル + `applyRoute(rawHash)` + `hashchange` listener。SSE refresh 経路と
   独立して動作（Overview 以外のページ表示中も `loadAndRender()` は走り続け、
   戻ってきたときに最新データが見える）
-- **不正 hash fallback**: 未知 hash (`#/foo`, percent-encoded, `#` 単体) は
-  `'overview'` に倒れる
+- **不正 hash fallback**: 未知 hash (`#/foo`, percent-encoded, `#` 単体。
+  v0.8.9 で削除した `#/quality` も含む) は `'overview'` に倒れる
 - **`body[data-active-page="<page>"]`**: 各 widget renderer が
   `if (document.body.dataset.activePage !== '<page>') return;` で page-scoped
   early-out できるよう active page 名を expose
@@ -147,8 +146,8 @@ hashchange listener を 1 本持つ。router IIFE は先に登録されている
   hashchange listener で active page slot に DOM を `appendChild` で move する
   (1 DOM 維持 / state sync 不要)。router IIFE (`00_router.js`) の hashchange listener
   で `body.dataset.activePage` が先に更新されてから本 listener が走る (登録順 = 発火順)。
-- **可視範囲**: Overview / Patterns / Sessions 表示時に可視。Quality / Surface には slot が
-  存在しないので move 先が無く、`body[data-active-page="quality"|"surface"] #periodToggle { display: none }`
+- **可視範囲**: Overview / Patterns / Sessions 表示時に可視。Surface には slot が
+  存在しないので move 先が無く、`body[data-active-page="surface"] #periodToggle { display: none }`
   の page-scoped CSS rule で隠す (toggle DOM は前 page の slot に残る)。Sessions ページには
   `<div class="period-toggle-slot" data-period-slot="sessions">` が header 右端に配置されており
   (Issue #115)、`session_breakdown` が `period_events_raw` 経由で period 連動済みであるため

@@ -21,9 +21,6 @@ query は SSE と相性が悪い) のと、「DST 境界は `Date` の native me
 | Overview sparkline | `hourly_heatmap.buckets` (= 同上) | `localDailyFromHourly(buckets)` (10_helpers.js) で local 日付集約 → `[{date, count}]` |
 | header「最終更新」 | `last_updated` (ISO 8601 with `+00:00`) | `formatLocalTimestamp(iso)` (10_helpers.js) で `"YYYY-MM-DD HH:mm <TZ>"` |
 
-`subagent_failure_trend` は **Mon 00:00 UTC 起算** で固定 (= server pre-bin 済み
-の week_start を使う)。Issue #65 の射程外。
-
 ### 実装の罠 — `toISOString` を使わない
 
 `toISOString().slice(0, 10)` は **UTC 日付** を返すため、local TZ 集約には
@@ -64,7 +61,7 @@ inline するが、`Date` の TZ 変換は **閲覧ホスト** で実行され�
 ## §2. Multi-page SPA shell — router/SSE 直交設計
 
 dashboard は単一 HTML ページの SPA で、4 つの page (`#/`, `#/patterns`,
-`#/quality`, `#/surface`) を **DOM-resident sections + `hidden` toggle** で
+`#/surface`, `#/sessions`) を **DOM-resident sections + `hidden` toggle** で
 切り替える (Issue #57)。route 切替と SSE refresh が **完全に直交** している
 のが設計の肝。
 
@@ -73,8 +70,8 @@ dashboard は単一 HTML ページの SPA で、4 つの page (`#/`, `#/patterns
 ```html
 <section data-page="overview">  ...全 widget...  </section>
 <section data-page="patterns" hidden>  ...全 widget...  </section>
-<section data-page="quality"  hidden>  ...全 widget...  </section>
 <section data-page="surface"  hidden>  ...全 widget...  </section>
+<section data-page="sessions" hidden>  ...全 widget...  </section>
 ```
 
 - すべての `<section>` が **常に DOM 内にいる**。route 切替は `hidden`
@@ -88,7 +85,7 @@ dashboard は単一 HTML ページの SPA で、4 つの page (`#/`, `#/patterns
 
 router IIFE (`00_router.js`) は
 
-- `HASH_TO_PAGE` テーブル (`#/` / `#/patterns` / `#/quality` / `#/surface`
+- `HASH_TO_PAGE` テーブル (`#/` / `#/patterns` / `#/surface` / `#/sessions`
   → page 名)
 - `applyRoute()`: hidden toggle + dataset 更新
 - `hashchange` listener (router 自身の)
@@ -173,6 +170,8 @@ densify** する責務を持つ — 怠ると無観測週が消えて時間軸�
 
 ### Bug 例 (Issue #60 で踏んだ)
 
+週次の `subagent_failure_trend` (Issue #184 で削除) で起きた過去の事例。日別グラフにも同じ規則が当てはまる。
+
 ```javascript
 // ❌ NG — 観測のみで axis を作る
 const weeks = [...new Set(items.map(r => r.week_start))].sort();
@@ -217,8 +216,8 @@ consumer は同じバグを再構築する。`dashboard-api.md` 側に
 - `Date.setUTCDate(getUTCDate() + 7)` が UTC 週進めの cheap で native な
   方法。DST edge case を回避 (UTC は DST 無し)
 - 不正入力に備えて safety cap (e.g. 1040 週 ≒ 20 年) を入れる
-- 該当箇所: `30_renderers_patterns.js` の week-bin 構築 / `10_helpers.js`
-  の `localDailyFromHourly` (sparkline densify はこちらで)
+- 該当箇所: `20_load_and_render.js` の sparkline (日ごとの densify。local TZ で進めるので §1 の
+  `setDate(+1)` を使う)
 
 ---
 

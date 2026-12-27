@@ -107,7 +107,7 @@ cat ~/.claude/transcript-analyzer/server.json
 ポートを固定したい場合は `DASHBOARD_PORT=9090` のように環境変数で指定する。
 最後の HTTP リクエストから 10 分経過すると idle 自動停止する（`DASHBOARD_IDLE_SECONDS` で変更可、`0` で無効化）。停止後は次の Claude Code 操作で hook 経由で自動復活する。
 
-ダッシュボードは 5 タブ構成：
+ダッシュボードは 4 タブ構成：
 
 #### Overview — 全体俯瞰
 
@@ -123,13 +123,6 @@ cat ~/.claude/transcript-analyzer/server.json
 プロジェクト × スキル ヒートマップ。"いつ" / "誰と一緒に" / "どこで" 使われているかを可視化する。
 
 ![Patterns tab](docs/assets/screenshots/02-patterns.png)
-
-#### Quality — 実行品質と摩擦シグナル
-
-Subagent の所要時間 percentile (p50 / p90 / p99) + 起動失敗率の週次トレンド +
-Compact 発生密度ヒストグラム。タスク粒度の見直しのヒントとして使える。
-
-![Quality tab](docs/assets/screenshots/03-quality.png)
 
 #### Surface — スキルの育ち方
 

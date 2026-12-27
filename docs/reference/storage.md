@@ -76,19 +76,20 @@ Fingerprint collision が **既存 archive と新 event** の間で発生した�
 ## §3. Multi-aggregator naive-timestamp policy convergence
 
 `usage.jsonl` は **複数の aggregator が同じ stream を読む** 設計
-(`analyzer/subagent.py` / `dashboard/server.py:aggregate_hourly_heatmap` /
-将来の `reports/summary.py`...)。**naive datetime (tz 無し) の扱いを
+(`analyzer/subagent.py` / `dashboard/aggregate.py:aggregate_hourly_heatmap` /
+`reports/summary.py`...)。**naive datetime (tz 無し) の扱いを
 全 aggregator で揃えないと、同じ入力に対して divergent 出力** を出す。
 
-### 観測されたミスマッチ
+### 過去に起きたミスマッチ (Issue #71 で解消)
 
-- `analyzer.subagent._week_start_iso`: naive を **UTC として扱う** (`replace(tzinfo=UTC)`)
-- `dashboard.server.aggregate_hourly_heatmap`: naive を **silent skip** (「hooks は必ず +HH:MM 付き」前提)
+- subagent の週次 failure trend (Issue #184 で削除): naive を **UTC として扱っていた** (`replace(tzinfo=UTC)`)
+- `aggregate_hourly_heatmap`: naive を **silent skip** していた (「hooks は必ず +HH:MM 付き」前提)
 
 通常運用 (live hook path) では hook が tz-aware ISO を必ず書くので問題は
 起きない。しかし `scripts/rescan_transcripts.py --append` が古い transcript
 の naive timestamp を再注入すると、**heatmap が落とした event が failure
-trend には残る** という divergence が発生 (Codex Round 2 P2)。
+trend には残る** という divergence が発生した (Codex Round 2 P2)。現在は heatmap も
+naive を UTC として扱う。
 
 ### 規律
 
@@ -97,8 +98,8 @@ trend には残る** という divergence が発生 (Codex Round 2 P2)。
   `--append` 系 path を grep するだけで naive が混ざる経路が見える
 - **silent skip は中立 default ではない** — 明示的な policy 選択。stream を
   共有する全 aggregator で同じ choice を採る
-- **新 aggregator の naive 扱いブロックは `_week_start_iso` から
-  そのまま copy** する。reimplement しない、silent-skip しない
+- **新 aggregator の naive 扱いブロックは `aggregate_hourly_heatmap`
+  からそのまま copy** する。reimplement しない、silent-skip しない
 
 ### Convention
 
@@ -106,14 +107,14 @@ trend には残る** という divergence が発生 (Codex Round 2 P2)。
 
 1. 既存 consumer の naive 扱い policy を audit して 1 個に converge
 2. aggregator docstring に policy + back-pointer (例:
-   "naive datetime は UTC として扱う (`analyzer.subagent._week_start_iso`
+   "naive datetime は UTC として扱う (`aggregate_hourly_heatmap`
    と統一)")
 3. fixture test に「naive な event」「+09:00 な event」を両方入れて、
    per-aggregator で同じ bucket に入ることを assert
 
 ### 関連 reference
 
-- naive 扱いの実装: `analyzer/subagent.py:_week_start_iso()`
+- naive 扱いの実装: `dashboard/aggregate.py:aggregate_hourly_heatmap()`
 - naive を含む rescan path: `scripts/rescan_transcripts.py --append`
 - hook 側で必ず tz-aware を書く live path: `hooks/_now_iso()` 経由
 
