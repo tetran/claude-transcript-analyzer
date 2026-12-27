@@ -48,7 +48,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 10c95547d2c6: Issue #179 データの無い期間の日別利用件数
 # - f10bc7e3abc1: Issue #180 狭い画面で Patterns と help popup を画面内に収める
 # - fd84af306567: v0.8.8 release / footer bump
-EXPECTED_TEMPLATE_SHA256 = "0d97ce37f269ab3b24bc76b4d3be693c59cd4c24b504dc5501ce35eee8ed08be"
+# - 8019911ca68b: v0.9.0 release / footer bump
+EXPECTED_TEMPLATE_SHA256 = "8019911ca68bd4aec26978823c1acfa22ac83f60a8e5372cfaa84ee5276406c4"
 
 
 def _load_dashboard_module(tmp_path: Path):
