@@ -8,7 +8,7 @@
 
 ## 自動起動
 
-`hooks/launch_archive.py` が `SessionStart` で `hooks/run_event.py` から最後に呼ばれ、`.archive_state.json` を読んで以下の **horizon-based gate** で起動判定する。launcher 自体は**常に < 100ms で exit 0**。
+`hooks/launch_archive.py` が `SessionStart` で `hooks/run_event.py` から最後に呼ばれ、`.archive_state.json` を読んで以下の **horizon-based gate** で起動判定する。launcher 自体は**常に < 100ms で exit 0**（Hook 全体の終了コードは `run_event.py` が決め、記録など他の処理が失敗すると exit 1 になる）。
 
 | 条件 | 動作 |
 |---|---|

@@ -18,7 +18,8 @@ v0.3 (Issue #14) で導入された「Claude Code セッションと一体化し
 | `UserPromptSubmit` | idle 後にユーザーが操作再開 → 自動復活（expansion fallback としても兼用） |
 | `PostToolUse` | 道中の死活サイダーガード（任意のツール使用後にも復活窓を持つ） |
 
-launcher は **常に < 100ms で exit 0**（Claude Code をブロックしない）。
+launcher は **常に < 100ms で exit 0**（Claude Code をブロックしない）。Hook 全体の終了コードは
+`run_event.py` が決め、記録など他の処理が失敗すると exit 1 になる。
 
 ## URL 確認方法
 

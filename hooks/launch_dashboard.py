@@ -97,6 +97,7 @@ _EXPECTED_HOOK_EVENTS = frozenset({
     "PostToolUse",
 })
 
+# 以下は直接起動用。hook 経由では、run_event.py が payload 全体を解析して handle(data) に渡す。
 # Issue #34 codex P1 対応: payload size 非依存の hook_event_name 抽出。
 # `_read_hook_event_name` は alive 判定の hot path で呼ばれ、UserPromptSubmit /
 # PostToolUse の payload は長いプロンプトや tool I/O を含むため、`json.loads` 全体
@@ -262,7 +263,7 @@ def _known_event_name(raw_name) -> Optional[str]:
 
 
 def _read_hook_event_name() -> Optional[str]:
-    """sys.stdin の先頭 `_HOOK_PEEK_BYTES` を peek + regex で `hook_event_name` 抽出。
+    """直接起動用。sys.stdin の先頭 `_HOOK_PEEK_BYTES` を peek + regex で `hook_event_name` 抽出。
 
     Issue #34 codex P1 対応: payload size に依存しない peek 実装。`json.loads` で
     payload 全体を parse すると、UserPromptSubmit / PostToolUse の長い payload で
