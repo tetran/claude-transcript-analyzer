@@ -255,13 +255,7 @@ def handle_stop(
         f.write(json.dumps(alert, ensure_ascii=False) + "\n")
 
 
-def main() -> None:
-    try:
-        payload = json.loads(sys.stdin.read())
-    except (json.JSONDecodeError, ValueError) as e:
-        print(f"WARN: verify_session: invalid JSON: {e}", file=sys.stderr)
-        return
-
+def handle(payload: dict) -> None:
     session_id = payload.get("session_id", "")
     cwd = payload.get("cwd", "")
 
@@ -276,6 +270,15 @@ def main() -> None:
         return
 
     handle_stop(session_id=session_id, cwd=cwd, transcript_path=Path(transcript_path))
+
+
+def main() -> None:
+    try:
+        payload = json.loads(sys.stdin.read())
+    except (json.JSONDecodeError, ValueError) as e:
+        print(f"WARN: verify_session: invalid JSON: {e}", file=sys.stderr)
+        return
+    handle(payload)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ Multi-OS Python ランチャ解決の回帰防止テスト。
 
 このテストは以下を assert する:
     1. hooks/hooks.json の全 hook command が正規 prefix で始まる
-    2. hooks/*.py 5 ファイル全てが shebang `#!/usr/bin/env python3` で始まる
+    2. `_HOOK_SCRIPTS` の全ファイルが shebang `#!/usr/bin/env python3` で始まる
 """
 import json
 import re
@@ -37,6 +37,7 @@ _HOOK_SCRIPTS = [
     "record_session.py",
     "record_skill.py",
     "record_subagent.py",
+    "run_event.py",
     "verify_session.py",
 ]
 
@@ -82,7 +83,7 @@ class TestHooksJsonPythonResolution:
 
 
 class TestHookScriptsHaveShebang:
-    """hooks/*.py 5 ファイル全てが shebang `#!/usr/bin/env python3` で始まる。
+    """`_HOOK_SCRIPTS` の全ファイルが shebang `#!/usr/bin/env python3` で始まる。
 
     案 J の `$()` が空展開した場合の二重保険。chmod +x と組み合わせて
     `env: 'python3': No such file` という適切なエラーを出す。

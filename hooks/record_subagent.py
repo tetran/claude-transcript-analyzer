@@ -154,13 +154,7 @@ def _handle_subagent_stop(data: dict) -> None:
     append_event(DATA_FILE, event)
 
 
-def main() -> None:
-    raw = sys.stdin.read()
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        sys.exit(0)
-
+def handle(data: dict) -> None:
     event_name = data.get("hook_event_name", "")
     if event_name == "PostToolUse":
         _handle_post_tool_use(data)
@@ -170,6 +164,15 @@ def main() -> None:
         _handle_subagent_start(data)
     elif event_name == "SubagentStop":
         _handle_subagent_stop(data)
+
+
+def main() -> None:
+    raw = sys.stdin.read()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        sys.exit(0)
+    handle(data)
 
 
 if __name__ == "__main__":

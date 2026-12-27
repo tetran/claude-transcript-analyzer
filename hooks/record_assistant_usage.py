@@ -16,16 +16,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analyzer.rescan.assistant_usage import handle_stop  # noqa: E402
 
 
+def handle(payload: dict) -> None:
+    try:
+        handle_stop(payload)
+    except Exception:
+        # sys.exit(0) にしない: SystemExit は run_event.py の except Exception を抜け、
+        # 同じプロセスで先に動いた処理の失敗まで exit 0 で消す
+        return
+
+
 def main() -> None:
     try:
         payload = json.loads(sys.stdin.read())
     except (json.JSONDecodeError, ValueError):
         sys.exit(0)
-    try:
-        handle_stop(payload)
-    except Exception:
-        # hook は silent: 何があっても exit 0
-        sys.exit(0)
+    handle(payload)
 
 
 if __name__ == "__main__":

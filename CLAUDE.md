@@ -12,6 +12,10 @@ A browser dashboard (auto-launched idempotently by `hooks/launch_dashboard.py`) 
 ```
 Claude Code activity
   │
+  │  An event listed with two or more scripts below starts one process, hooks/run_event.py, which calls
+  │  handle(data) of each script in the order of its STEPS (recording first). If a step fails, the rest
+  │  still run and the process exits 1. Events with a single script start that script directly.
+  │
   │  ── Tool / Skill events ─────────────────────────────
   │  PostToolUse(Skill)               →  hooks/record_skill.py
   │  PostToolUseFailure(Skill)        →  hooks/record_skill.py
@@ -26,6 +30,7 @@ Claude Code activity
   │  PreCompact / PostCompact         →  hooks/record_session.py
   │  Notification                     →  hooks/record_session.py
   │  InstructionsLoaded               →  hooks/record_session.py
+  │  SessionEnd / Stop                →  hooks/record_assistant_usage.py  (token usage copied from the transcript)
   │
   │  ── Integrity check ─────────────────────────────
   │  Stop                             →  hooks/verify_session.py  (transcript ↔ usage reconciliation)

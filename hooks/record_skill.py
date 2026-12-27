@@ -175,13 +175,7 @@ def _handle_user_prompt_submit(data: dict) -> None:
     _record_slash_command(command, "submit", data)
 
 
-def main() -> None:
-    raw = sys.stdin.read()
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        sys.exit(0)
-
+def handle(data: dict) -> None:
     event_name = data.get("hook_event_name", "")
     if event_name == "PostToolUse":
         _handle_post_tool_use(data)
@@ -191,6 +185,15 @@ def main() -> None:
         _handle_user_prompt_submit(data)
     elif event_name == "UserPromptExpansion":
         _handle_user_prompt_expansion(data)
+
+
+def main() -> None:
+    raw = sys.stdin.read()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        sys.exit(0)
+    handle(data)
 
 
 if __name__ == "__main__":

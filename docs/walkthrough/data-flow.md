@@ -79,6 +79,7 @@ record_assistant_usage.py
 record_session.py
 record_skill.py
 record_subagent.py
+run_event.py
 verify_session.py
 
 reports:
@@ -96,6 +97,7 @@ summary.py
 | `hooks/record_assistant_usage.py` | Stop / SessionEnd hook で transcript から `(model, 4 種 token, message_id)` を抽出して `assistant_usage` イベントを記録 (詳しい流れは `cost-calculation.md`) |
 | `hooks/verify_session.py` | Stop hook で transcript と usage.jsonl を突き合わせて整合性チェック |
 | `hooks/launch_dashboard.py` | ダッシュボードを fork-and-detach でべき等に起動 |
+| `hooks/run_event.py` | 処理が複数あるイベントで登録される入り口。上のスクリプトを 1 プロセスで順に呼ぶ |
 | `analyzer/` | import 対象の共有ロジック (集計 / archive / rescan / OS seam)。各 `hooks/` `reports/` `scripts/` の leaf はここを import する薄い起動口 |
 | `analyzer/hot_append.py` | ファイルロック付きで append-only 書き込み |
 | `reports/summary.py` | ターミナルに集計レポート |
