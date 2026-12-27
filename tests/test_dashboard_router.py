@@ -1,16 +1,22 @@
 """tests/test_dashboard_router.py — Issue #57 マルチページ shell の構造テスト。
 
 dashboard/template.html に以下が入ったかを文字列レベルで検証する:
-- 4 タブ nav (Overview / Patterns / Quality / Surface) + ハッシュ router
+- 4 タブ nav (Overview / Patterns / Surface / Sessions) + ハッシュ router
 - Overview 専用 chrome (h1 + lede + 既存 KPI / 各 panel)
 - 全ページ共通の app-footer (conn-status / lastRx)
 - 後続 PR (#58〜#62) の placeholder section
 
-JS 実行を伴う動作 (キーボード遷移 / SSE refresh 整合 / ブラウザ戻る進む) は実機で
-担保するが、template の **構造的前提** は CI で守る。
+hash から表示ページを選ぶ処理は Node で router を動かして検証する。それ以外の JS 実行を伴う動作
+(キーボード遷移 / SSE refresh 整合 / ブラウザ戻る進む) は実機で担保する。
 """
 # pylint: disable=line-too-long
+import json
+import os
 import re
+import shutil
+import subprocess
+
+import pytest
 
 from _dashboard_template_loader import load_assembled_template
 
@@ -46,17 +52,16 @@ def _extract_footer(template: str) -> str:
 #  TestRouterShellStructure (10 tests / proposal-1+4 反映)
 # ============================================================
 class TestRouterShellStructure:
-    def test_template_has_five_page_nav_links(self):
-        """nav は 5 タブ (Overview / Patterns / Quality / Surface / Sessions — Issue #103)"""
-        template = _load_template()
-        for path in ['#/', '#/patterns', '#/quality', '#/surface', '#/sessions']:
-            assert f'href="{path}"' in template, f"nav link href={path} not found"
+    def test_template_has_exactly_four_page_nav_links(self):
+        """nav は Overview / Patterns / Surface / Sessions の 4 タブだけ (Issue #184 で Quality を削除)"""
+        links = re.findall(r'<a href="([^"]*)" data-page-link="([^"]*)"', _load_template())
+        assert links == [('#/', 'overview'), ('#/patterns', 'patterns'),
+                         ('#/surface', 'surface'), ('#/sessions', 'sessions')]
 
-    def test_template_has_five_page_sections(self):
-        """5 つの <section data-page="..."> が存在 (Issue #103 で sessions 追加)"""
-        template = _load_template()
-        for page in ['overview', 'patterns', 'quality', 'surface', 'sessions']:
-            assert f'data-page="{page}"' in template, f"section data-page={page} not found"
+    def test_template_has_exactly_four_page_sections(self):
+        """<section data-page="..."> も nav と同じ 4 ページだけ"""
+        pages = re.findall(r'<section data-page="([^"]*)" class="page"', _load_template())
+        assert pages == ['overview', 'patterns', 'surface', 'sessions']
 
     def test_overview_page_contains_existing_widgets(self):
         """Overview section 内に既存 widget の DOM ID が含まれる"""
@@ -100,8 +105,63 @@ class TestRouterShellStructure:
     def test_placeholder_pages_reference_followup_issues(self):
         """各 placeholder section に後続 issue 番号が書かれている (epic 追跡可能性)"""
         template = _load_template()
-        for issue_num in ['#58', '#59', '#60', '#61', '#62']:
+        for issue_num in ['#58', '#59', '#62']:
             assert issue_num in template, f"placeholder should reference {issue_num}"
+
+
+_ROUTER_HARNESS = r"""
+const pages = ["overview", "patterns", "surface", "sessions"];
+const sections = pages.map((page) => ({ dataset: { page }, hidden: false }));
+const links = pages.map((page) => ({
+  dataset: { pageLink: page }, attrs: {},
+  classList: { toggle() {} }, setAttribute(k, v) { this.attrs[k] = v; },
+}));
+globalThis.window = { addEventListener() {} };
+globalThis.location = { hash: process.env.HASH };
+globalThis.document = {
+  body: { dataset: {} },
+  querySelectorAll: (sel) => ({ ".page": sections, "[data-page-link]": links })[sel],
+};
+eval(process.env.ROUTER);
+console.log(JSON.stringify({
+  active: document.body.dataset.activePage,
+  visible: sections.filter((s) => !s.hidden).map((s) => s.dataset.page),
+  current: links.filter((a) => a.attrs["aria-current"] === "page").map((a) => a.dataset.pageLink),
+}));
+"""
+
+
+class TestRouterBehavior:
+    @pytest.mark.parametrize("hash_, page", [
+        ("", "overview"),
+        ("#/patterns", "patterns"),
+        ("#/surface", "surface"),
+        ("#/sessions", "sessions"),
+        ("#/quality", "overview"),  # Issue #184 で消したページの古いブックマーク
+        ("#/unknown", "overview"),
+    ])
+    def test_hash_selects_page(self, hash_, page):
+        node = shutil.which("node")
+        if node is None:
+            pytest.skip("node not available")
+        router = re.search(r"\(function\(\)\{\n  const HASH_TO_PAGE.*?\n\}\)\(\);", _load_template(), re.S).group(0)
+        result = subprocess.run(
+            [node, "-e", _ROUTER_HARNESS], env={**os.environ, "ROUTER": router, "HASH": hash_},
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"active": page, "visible": [page], "current": [page]}
+
+
+# ============================================================
+#  TestPagePanelSpacing — Issue #71: Overview 以外のページで panel 間マージンを
+#  CSS で確保する (Overview は inline style + .two-up gap で既に間隔がある)。
+# ============================================================
+class TestPagePanelSpacing:
+    def test_page_panel_adjacent_sibling_has_margin_top(self):
+        """連続する .panel 要素の間にマージンを入れる CSS rule が存在する"""
+        css = re.search(r"<style>(.*?)</style>", _load_template(), re.S).group(1)
+        assert '.page > .panel + .panel' in css, "panel 間マージン CSS rule が未定義 (Issue #71)"
 
 
 # ============================================================

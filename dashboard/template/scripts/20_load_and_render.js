@@ -264,14 +264,6 @@
   // ---- project × skill heatmap (Issue #59 / B2) ----
   renderProjectSkillMatrix(data.project_skill_matrix, __periodBadge);
 
-  // ---- subagent percentile table (Issue #60 / A5) ----
-  renderSubagentPercentile(data.subagent_ranking);
-  // ---- subagent failure weekly trend (Issue #60 / B3) ----
-  renderSubagentFailureTrend(data.subagent_failure_trend);
-
-  // ---- A3 compact density (Issue #61) ----
-  renderCompactDensity(data.compact_density);
-
   // ---- Surface 3 panel (Issue #74) ----
   renderSkillInvocationBreakdown(data.skill_invocation_breakdown);
   renderSkillLifecycle(data.skill_lifecycle);

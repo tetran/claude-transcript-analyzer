@@ -1,4 +1,4 @@
-  // Issue #85: Dashboard period toggle (Overview / Patterns 限定).
+  // Issue #85: Dashboard period toggle (Overview / Patterns / Sessions 限定).
   //
   // closure-private state は wrapping IIFE 直下に置く。`__period` prefix で名前空間
   // 隔離 (25_live_diff.js の `__live*` 慣習踏襲)。
@@ -65,7 +65,7 @@
 
   // Issue #85 follow-up: トグル DOM (1 つだけ) を active page の header slot に
   // move する。router (00_router.js) の hashchange listener が body.dataset.activePage
-  // を先に更新してから、本 listener が走る (登録順 = 評価順)。Quality / Surface には
+  // を先に更新してから、本 listener が走る (登録順 = 評価順)。Surface には
   // slot が無いので move せず、page-scoped CSS rule で display:none に倒す。
   function movePeriodToggleToActivePage() {
     if (typeof document === "undefined") return;

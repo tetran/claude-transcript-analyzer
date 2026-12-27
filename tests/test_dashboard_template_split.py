@@ -48,7 +48,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - 10c95547d2c6: Issue #179 データの無い期間の日別利用件数
 # - f10bc7e3abc1: Issue #180 狭い画面で Patterns と help popup を画面内に収める
 # - fd84af306567: v0.8.8 release / footer bump
-EXPECTED_TEMPLATE_SHA256 = "fd84af3065675435fd0a4c402ac5662796205940fe89917dc540eac68bceb4a1"
+# - 0d97ce37f269: Issue #184 Quality タブの削除
+EXPECTED_TEMPLATE_SHA256 = "0d97ce37f269ab3b24bc76b4d3be693c59cd4c24b504dc5501ce35eee8ed08be"
 
 
 def _load_dashboard_module(tmp_path: Path):
@@ -92,8 +93,8 @@ def test_html_template_contains_critical_dom_anchors(tmp_path):
     mod = _load_dashboard_module(tmp_path)
     html = mod._HTML_TEMPLATE  # pylint: disable=protected-access
 
-    # 5 ページ section (Issue #103 で sessions 追加)
-    for page in ("overview", "patterns", "quality", "surface", "sessions"):
+    # 4 ページ section (Issue #184 で quality 削除)
+    for page in ("overview", "patterns", "surface", "sessions"):
         assert f'data-page="{page}"' in html, f"page section '{page}' が消えている"
 
     # JS の getElementById / querySelector が参照する主要 ID
@@ -111,8 +112,8 @@ def test_html_template_contains_critical_dom_anchors(tmp_path):
     # Hash router の HASH_TO_PAGE と data-page-link の整合
     assert 'data-page-link="overview"' in html
     assert 'data-page-link="patterns"' in html
-    assert 'data-page-link="quality"' in html
     assert 'data-page-link="surface"' in html
+    assert 'data-page-link="sessions"' in html
 
 
 def test_html_template_tag_balance(tmp_path):

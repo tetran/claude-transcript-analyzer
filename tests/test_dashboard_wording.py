@@ -115,14 +115,11 @@ def test_required_new_labels_present():
 
         # 意味不明な日本語の改訳 (§2.4)
         "上位 10×10 に含まれない",
-        "裾の長い分布",
         "Skill 同時利用",
 
         # 一般語日本語化 (§2.2 B)
-        "実行品質と摩擦の兆候を可視化します",
         "更新日時 14 日以内 / 未使用",
         "<th>更新日時</th>",
-        "タイミングを逃した兆候",
 
         # footer Claude-spec (§2.2 A)
         ">sessions</span>",
@@ -138,9 +135,6 @@ def test_required_new_labels_present():
         "s: 'ディレクトリ単位'",
 
         # `<th>` 日本語化 (❻, v5 反映: Compact 維持)
-        '<th class="num">件数</th>',
-        '<th class="num">サンプル数</th>',
-        '<th class="num">平均</th>',
         "<th>プロジェクト</th>",
         "<th>起動モード</th>",
         '<th class="num">👤 ユーザー</th>',
@@ -160,9 +154,6 @@ def test_required_new_labels_present():
         "' 呼び出し' : ' 件'",
 
         # Subagent 起動失敗率 (Issue #132)。Skill は FAIL / fail のまま
-        "</span>Subagent 起動失敗率 (週次)</span>",
-        '<span class="pop-ttl">起動失敗率 (週次)</span>',
-        'aria-label="Subagent 起動失敗率 週次トレンド',
         "kind === 'subagent' ? 'LAUNCH FAIL ' : 'FAIL '",
         "subKind === 'subagent' ? 'launch fail' : 'fail'",
     ]
@@ -179,11 +170,9 @@ def test_invariant_keys_unchanged():
     template = _load()
     invariants = [
         'data-page="overview"', 'data-page="patterns"',
-        'data-page="quality"', 'data-page="surface"',
+        'data-page="surface"', 'data-page="sessions"',
         'data-page-link="overview"',
         'data-tip="rank"', 'data-tip="cooc"', 'data-tip="projskill"',
-        'data-tip="percentile"', 'data-tip="trend"',
-        'data-tip="histogram"', 'data-tip="worst-session"',
         'data-tip="inv"', 'data-tip="life"', 'data-tip="hib"',
         "'dual'", "'llm-only'", "'user-only'",  # MODE_LABEL / MODE_TIP key (Issue #94 で整合化)
         "'accelerating'", "'stable'", "'decelerating'", "'new'",

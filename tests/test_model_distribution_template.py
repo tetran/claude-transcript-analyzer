@@ -514,12 +514,12 @@ class TestModelDistRendererNode(unittest.TestCase):
 # される (Round 2 reviewer P1 反映)。
 EXPECTED_CSS_FILES = (
     "00_base.css", "10_components.css", "15_heartbeat.css", "20_help_tooltip.css",
-    "30_pages.css", "40_patterns.css", "50_quality.css", "55_sessions.css", "60_surface.css",
+    "30_pages.css", "40_patterns.css", "55_sessions.css", "60_surface.css",
 )
 EXPECTED_MAIN_JS_FILES = (
     "05_period.js", "10_helpers.js", "15_heartbeat.js",
     "20_load_and_render.js", "25_live_diff.js", "30_renderers_patterns.js",
-    "40_renderers_quality.js", "45_renderers_sessions.js", "50_renderers_surface.js",
+    "45_renderers_sessions.js", "50_renderers_surface.js",
     "60_hashchange_listener.js", "70_init_eventsource.js", "80_help_popup.js", "90_data_tooltip.js",
 )
 

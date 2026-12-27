@@ -813,12 +813,10 @@ class TestPeriodToggleTemplate:
         assert "hashchange" in bundle, "05_period.js に hashchange listener が無い"
         assert "data-period-slot" in bundle, "data-period-slot selector が JS に無い"
 
-    def test_period_toggle_hidden_on_quality_and_surface_pages_via_css(self, tmp_path):
+    def test_period_toggle_hidden_on_surface_page_via_css(self, tmp_path):
         """page-scoped CSS 非表示 rule が assembled template に含まれる."""
         mod = self._mod(tmp_path)
         template = mod._build_html_template()
-        # 'body[data-active-page="quality"] #periodToggle' / 'surface' 両方
-        assert 'body[data-active-page="quality"] #periodToggle' in template
         assert 'body[data-active-page="surface"] #periodToggle' in template
         assert 'display: none' in template or 'display:none' in template
 
@@ -1395,7 +1393,7 @@ class TestPeriodDriftGuardAndStaticExport:
         実装側は `window.__DATA__` 経路で fetch を skip することを保証する形になる。
         従って本 test は status assertion のみ: static export が JSON inline で動き、
         `__apiUrl` 変数が定義されている JS bundle 自体は同じ形で残る。
-        → "static export の Surface ページや Quality ページが period 切替の影響を
+        → "static export の Surface ページが period 切替の影響を
            受けない" は build_dashboard_data 側の drift guard で既にカバー済み。
 
         ここでは `<script>window.__DATA__` inline が `</head>` 直前に置かれていること

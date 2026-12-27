@@ -13,11 +13,10 @@ __INCLUDE_STYLES__
 </head>
 <body>
   <div class="app">
-    <!-- 共通: 5 ページ切替 nav (Issue #57 / #103 で Sessions 追加) -->
+    <!-- 共通: 4 ページ切替 nav (Issue #57) -->
     <nav class="page-nav" role="navigation" aria-label="ダッシュボードページ">
       <a href="#/" data-page-link="overview" tabindex="0">Overview</a>
       <a href="#/patterns" data-page-link="patterns" tabindex="0">Patterns</a>
-      <a href="#/quality" data-page-link="quality" tabindex="0">Quality</a>
       <a href="#/surface" data-page-link="surface" tabindex="0">Surface</a>
       <a href="#/sessions" data-page-link="sessions" tabindex="0">Sessions</a>
       <!-- Issue #83: live heartbeat sparkline。
@@ -40,9 +39,9 @@ __INCLUDE_STYLES__
           <span class="num" id="ledeProjects">—</span> projects
         </div>
       </div>
-      <!-- Issue #85: 期間トグル slot (Overview / Patterns 各 header に配置)。
+      <!-- Issue #85: 期間トグル slot (Overview / Patterns / Sessions 各 header に配置)。
            toggle DOM は 1 つで、router の active page 切替に応じて
-           05_period.js が該当 slot に move する。Quality / Surface 表示時は
+           05_period.js が該当 slot に move する。Surface 表示時は
            移動先が無く、page-scoped CSS rule で display:none に倒す。
            static export 経路では 05_period.js 内で hidden 属性を立てる。 -->
       <div class="period-toggle-slot" data-period-slot="overview">
@@ -261,102 +260,6 @@ __INCLUDE_STYLES__
         <div class="panel-body">
           <div class="projskill" id="patterns-projskill" role="img" aria-label="Project × Skill ヒートマップ"></div>
           <div class="projskill-legend" id="patterns-projskill-legend"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Quality ページ (Issue #60 で A5 percentile + B3 weekly trend を実装。#61 で A3 を追加) -->
-    <section data-page="quality" class="page" aria-labelledby="page-quality-title" hidden>
-      <header class="header">
-        <div>
-          <h1 id="page-quality-title"><span class="accent">Quality</span></h1>
-          <p class="lede">実行品質と摩擦の兆候を可視化します。</p>
-        </div>
-      </header>
-
-      <!-- (1) A5: Subagent percentile table (Issue #60) -->
-      <div class="panel" id="quality-percentile-panel">
-        <div class="panel-head c-coral">
-          <div class="ttl-wrap">
-            <span class="ttl"><span class="dot"></span>Subagent 所要時間 (percentile)</span>
-            <span class="help-host">
-              <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-percentile" data-help-id="hp-percentile">?</button>
-              <span class="help-pop" id="hp-percentile" role="tooltip" data-place="right">
-                <span class="pop-ttl">所要時間 (percentile)</span>
-                <span class="pop-body">subagent_type ごとの呼び出し所要時間を p50 / p90 / p99 で集計。<strong>p99 は最遅 1% の閾値</strong>。平均だけでは見えない、裾の長い分布 (long tail) を確認できる。計算手法は <code>statistics.quantiles(method="inclusive")</code> = Excel <code>PERCENTILE.INC</code> 等価 (線形補間)。実行中など、所要時間が分からない呼び出しは含めない。所要時間サンプル数が 1 のときは全 percentile が同値、0 のときは「-」。</span>
-              </span>
-            </span>
-          </div>
-          <span class="sub" id="quality-percentile-sub"></span>
-        </div>
-        <div class="panel-body">
-          <table class="percentile-table" id="quality-percentile">
-            <thead>
-              <tr>
-                <th>Subagent</th>
-                <th class="num">件数</th>
-                <th class="num">サンプル数</th>
-                <th class="num">平均</th>
-                <th class="num">p50</th>
-                <th class="num">p90</th>
-                <th class="num">p99</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- (2) B3: Subagent failure weekly trend (Issue #60) -->
-      <div class="panel" id="quality-trend-panel">
-        <div class="panel-head c-mint">
-          <div class="ttl-wrap">
-            <span class="ttl"><span class="dot"></span>Subagent 起動失敗率 (週次)</span>
-            <span class="help-host">
-              <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-trend" data-help-id="hp-trend">?</button>
-              <span class="help-pop" id="hp-trend" role="tooltip" data-place="right">
-                <span class="pop-ttl">起動失敗率 (週次)</span>
-                <span class="pop-body">subagent の <strong>起動に失敗した割合</strong> を週ごとに折れ線で表示。PostToolUseFailure(Task|Agent) が届いた件数（主に同時実行数の上限、存在しない agent type など）を、失敗した分を含む全呼び出しで割る。再開した実行も 1 件と数える。起動後の失敗は、同期実行で文章を出力する前に API エラーで終わったものを含み、バックグラウンド実行の途中などの失敗は含まない。週は <strong>月曜 00:00 UTC 起算</strong>。既定で件数上位 5 種に絞って描画 (画面の混雑回避)。observed 0 の週はライン上に点が打たれない。</span>
-              </span>
-            </span>
-          </div>
-          <span class="sub" id="quality-trend-sub"></span>
-        </div>
-        <div class="panel-body">
-          <div class="trend-chart" id="quality-trend"></div>
-          <div class="trend-legend" id="quality-trend-legend"></div>
-        </div>
-      </div>
-
-      <!-- (3) A3: Compact density (Issue #61) -->
-      <div class="panel" id="quality-compact-panel">
-        <div class="panel-head c-peach">
-          <div class="ttl-wrap">
-            <span class="ttl"><span class="dot"></span>Compact 発生密度 (per session)</span>
-            <span class="help-host">
-              <button class="help-btn" type="button" aria-label="説明を表示" aria-expanded="false" aria-describedby="hp-compact" data-help-id="hp-compact">?</button>
-              <span class="help-pop" id="hp-compact" role="tooltip" data-place="right">
-                <span class="pop-ttl">Compact 密度</span>
-                <span class="pop-body">session ごとの <code>compact_start</code> 回数 histogram (0 / 1 / 2 / 3+)。<strong>3+ session が多い</strong> = タスク粒度過大 / <code>/clear</code> タイミングを逃した兆候。最多セッション一覧に載った session_id は session 切り出し / 早期リスタートの示唆。</span>
-              </span>
-            </span>
-          </div>
-          <span class="sub" id="quality-compact-sub"></span>
-        </div>
-        <div class="panel-body">
-          <div class="compact-grid">
-            <div class="compact-hist" id="quality-compact-hist"></div>
-            <table class="worst-table" id="quality-compact-worst">
-              <thead>
-                <tr>
-                  <th>Session</th>
-                  <th>プロジェクト</th>
-                  <th class="num">Compacts</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
         </div>
       </div>
     </section>
