@@ -183,6 +183,8 @@ v2.1.63 で `Task` から改名されたので、古い transcript では `"Task
 | `InstructionsLoaded` | CLAUDE.md / `.claude/rules/*.md` / AGENTS.md のロード | `hooks/record_session.py` |
 | `Stop` | 停止時の transcript ↔ usage 整合性チェック | `hooks/verify_session.py` |
 
+処理が複数あるイベント（ダッシュボードや archive の起動を含む）は `hooks/run_event.py` だけを登録し、そこから上のスクリプトを順に呼ぶ。
+
 収集されたイベントは `~/.claude/transcript-analyzer/usage.jsonl` に追記される（`USAGE_JSONL` 環境変数で差し替え可）。
 過去セッションのトランスクリプトを遡って取り込みたい場合は `scripts/rescan_transcripts.py` を使う。
 
