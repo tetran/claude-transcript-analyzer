@@ -235,8 +235,8 @@ class TestFilterEventsByPeriod:
             stop_A      @ cutoff+5s   (cutoff 内, 保持)
 
         期待: 逆経路で stop_A → lifecycle_A を再 include (subagent_start なしで動作する)。
-        これにより `aggregate_subagent_metrics` の `failure_count` / `avg_duration_ms` /
-        pXX が period filter 後も full-data と一致する。
+        これにより `aggregate_subagent_metrics` の `failure_count` / `avg_duration_ms`
+        が period filter 後も full-data と一致する。
         """
         mod = self._mod(tmp_path)
         cutoff = _FIXED_NOW - timedelta(days=7)
@@ -498,8 +498,8 @@ def _make_event_set_for_period_test(now: datetime) -> list[dict]:
     - 1 日前 skill_tool (period=7d でも残る)
     - 8 日前 subagent_start + paired stop (period=7d で消える)
     - 1 日前 subagent_start + paired stop (period=7d でも残る)
-    - 60 日前 skill_tool (compact_density / lifecycle 入力用 = 全期間 field 側)
-    - 90 日前 compact_start (compact_density / session_stats 用 = 全期間)
+    - 60 日前 skill_tool (lifecycle 入力用 = 全期間 field 側)
+    - 90 日前 compact_start (session_stats 用。period=7d で消える)
     """
     return [
         {"event_type": "skill_tool", "skill": "old", "project": "p1", "session_id": "s_old",
@@ -631,8 +631,6 @@ class TestBuildDashboardDataWithPeriod:
         data_7d = mod.build_dashboard_data(events, period="7d", now=_FIXED_NOW)
 
         full_period_fields = [
-            "subagent_failure_trend",
-            "compact_density",
             # session_stats は Issue #114 で Period-applied 群へ移動
             "skill_invocation_breakdown",
             "skill_lifecycle",
@@ -813,12 +811,10 @@ class TestPeriodToggleTemplate:
         assert "hashchange" in bundle, "05_period.js に hashchange listener が無い"
         assert "data-period-slot" in bundle, "data-period-slot selector が JS に無い"
 
-    def test_period_toggle_hidden_on_quality_and_surface_pages_via_css(self, tmp_path):
+    def test_period_toggle_hidden_on_surface_page_via_css(self, tmp_path):
         """page-scoped CSS 非表示 rule が assembled template に含まれる."""
         mod = self._mod(tmp_path)
         template = mod._build_html_template()
-        # 'body[data-active-page="quality"] #periodToggle' / 'surface' 両方
-        assert 'body[data-active-page="quality"] #periodToggle' in template
         assert 'body[data-active-page="surface"] #periodToggle' in template
         assert 'display: none' in template or 'display:none' in template
 
@@ -1259,8 +1255,6 @@ class TestPeriodAppliedBadge:
             "hourly_heatmap": {"buckets": [], "max": 0, "total": 0},
             "skill_cooccurrence": [],
             "project_skill_matrix": {"projects": [], "skills": [], "rows": [], "covered": 0, "total": 0},
-            "subagent_failure_trend": {"weeks": [], "series": []},
-            "compact_density": {"hist": [], "worst": []},
             "session_stats": {"total_sessions": 1, "resume_rate": 0, "compact_count": 0},
             "health_alerts": [],
             "skill_invocation_breakdown": [],
@@ -1395,7 +1389,7 @@ class TestPeriodDriftGuardAndStaticExport:
         実装側は `window.__DATA__` 経路で fetch を skip することを保証する形になる。
         従って本 test は status assertion のみ: static export が JSON inline で動き、
         `__apiUrl` 変数が定義されている JS bundle 自体は同じ形で残る。
-        → "static export の Surface ページや Quality ページが period 切替の影響を
+        → "static export の Surface ページが period 切替の影響を
            受けない" は build_dashboard_data 側の drift guard で既にカバー済み。
 
         ここでは `<script>window.__DATA__` inline が `</head>` 直前に置かれていること

@@ -16,14 +16,14 @@
   画面は初期値の `30d` を含めて常に明示して渡すので、この default は使わない
 - `"all"` 以外を渡すと、Overview / Patterns / Sessions / KPI counter の **15 field** が
   rolling window (`now - timedelta(days=N) <= ts <= now`) で切られた events から
-  集計される。Quality / Surface の **5 field** は **常に全期間**
+  集計される。Surface の **3 field** は **常に全期間**
   (period 不変)。
 - 不正値 / 空値 / 不在 → `"all"` に fallback (lenient: 400 を返さない)。
 - 三段 pair-straddling filter: timestamp 第一段 cut 後、`subagent_start ↔ subagent_lifecycle_start` の
   sibling (同じ agent ID。ID の無い旧 event は `INVOCATION_MERGE_WINDOW_SECONDS = 1.0s` 以内)、および
   `subagent_start ↔ subagent_stop` の paired 直近を再 include する。これは
   `analyzer.subagent._pair_invocations_with_stops` の `start_ts <= stop_ts < next_start_ts`
-  pairing semantics (旧 event。ID があれば ID で対応付ける) を尊重し、`failure_rate` / `avg_duration_ms` / pXX duration が
+  pairing semantics (旧 event。ID があれば ID で対応付ける) を尊重し、`failure_rate` / `avg_duration_ms` が
   period boundary 跨ぎで silent drift しないことを保証するため。
 
 ### Period 適用 scope (15 field)
@@ -38,9 +38,8 @@
   (`total_sessions` / `resume_count` / `resume_rate` / `compact_count`)
   はすべて period 内集計。session の数え方は [`session_stats`](#session_stats-issue-148-v085) を参照。
 
-### 全期間 (period 不変) scope (5 field)
+### 全期間 (period 不変) scope (3 field)
 
-- Quality: `subagent_failure_trend` / `compact_density`
 - Surface: `skill_invocation_breakdown` / `skill_lifecycle` / `skill_hibernating`
 
 ### Filter 対象外 (3 field)
@@ -73,8 +72,6 @@
   "skill_cooccurrence":      [...],
   "skill_cooccurrence_llm_only": [...],
   "project_skill_matrix":    { ... },
-  "subagent_failure_trend":              [...],
-  "compact_density":         { ... },
   "session_stats":           { ... },
   "health_alerts":           [...],
   "skill_invocation_breakdown":  [...],
@@ -165,9 +162,6 @@ client が `Date` の native methods で local 化する分担。
 | Overview sparkline | `data.hourly_heatmap.buckets` | `localDailyFromHourly` で local 日付 daily |
 | Overview KPI "N 日間の観測" | `localDailyFromHourly` の length | local 日付の observed days 数 |
 | Patterns hourly heatmap | `data.hourly_heatmap.buckets` | client 側 `(weekday, hour)` bin (既存 / Issue #58) |
-
-`subagent_failure_trend` は **Mon 00:00 UTC 起算** で固定 (本ドキュメントの該当節
-参照)。Issue #65 の射程外。
 
 ## `hourly_heatmap` (Issue #58, v0.7.0〜)
 
@@ -383,11 +377,7 @@ trade-off:
 必要になったら `projects` / `skills` 配列の末尾に `"other"` 要素を additive で
 足す互換戦略を取る。
 
-## `subagent_ranking` percentile 拡張 (Issue #60, v0.7.0〜)
-
-`subagent_ranking` 配列の各要素に **percentile + sample_count** を additive 追加。
-既存フィールド (`name` / `count` / `failure_count` / `failure_rate` / `avg_duration_ms`)
-は破壊しない。
+## `subagent_ranking`
 
 ### 形
 
@@ -397,44 +387,23 @@ trade-off:
   "count": 12,
   "failure_count": 1,
   "failure_rate": 0.083,
-  "avg_duration_ms": 8200.0,
-  "p50_duration_ms": 7500.0,
-  "p90_duration_ms": 18400.0,
-  "p99_duration_ms": 32100.0,
-  "sample_count": 11
+  "avg_duration_ms": 8200.0
 }
 ```
 
-- `p50_duration_ms` / `p90_duration_ms` / `p99_duration_ms`: **ミリ秒**。
-  実行時間を表す。実行中の subagent や stop が届かなかった非同期起動は、所要時間なしとして扱う
-  (0 や起動処理の時間を代わりに使わない)。測り方は
-  `docs/reference/subagent-invocation-pairing.md` を参照。
-  duration が観測できなかった invocation は計算対象外なので `sample_count <= count` の
-  関係が常に成り立つ
 - `count`: 実行の回数。同じ agent ID の開始と完了は時間差に関係なく 1 件、再開された agent は実行ごとに
   1 件。agent ID の無い旧 event は 1 秒の時間窓で同定する。
-- `sample_count`: percentile 計算に入った sample 数 (= duration が None でない invocation 数)
-- 計算手法: `statistics.quantiles(data, n=100, method="inclusive")` で 99 cuts を取り
-  index 49/89/98 を採用 (= **Excel `PERCENTILE.INC` 等価**、線形補間)。
-  `numpy` のデフォルト (`method="linear"` exclusive) とは別物
-- edge case:
-  - `sample_count == 0` → 全 percentile が `null` (browser 側で `-` 表示)
-  - `sample_count == 1` → 全 percentile が同値 (退化扱い)
-
-### 集計範囲は全 consumer 対象 (Q3 反映)
-
-これらの新キーは `subagent_ranking` 配列の **全要素** に乗るため、Quality ページの
-percentile table 専用ではなく、Overview の subagent ranking や `reports/summary.py`
-(将来の `reports/summary.py` percentile 拡張) からも同じ schema を参照する。
+- `avg_duration_ms`: 実行時間の平均 (**ミリ秒**)。実行中の subagent や stop が届かなかった非同期起動は、
+  所要時間なしとして平均に含めない (0 や起動処理の時間を代わりに使わない)。所要時間の分かる実行が
+  1 件も無ければ `null`。測り方は `docs/reference/subagent-invocation-pairing.md` を参照。
 
 ### `failure_count` / `failure_rate` の意味と画面の名称 (Issue #132)
 
-`subagent_ranking` と `subagent_failure_trend` の `failure_rate` は **起動失敗率** を表す。
+`subagent_ranking` の `failure_rate` は **起動失敗率** を表す。
 field 名は変えず、画面では、主に起動の失敗を数えていると分かる名称で表示する。
 
 | field | 画面の名称 |
 |---|---|
-| `subagent_failure_trend[].failure_rate` | Quality の「Subagent 起動失敗率 (週次)」 |
 | `subagent_ranking[].failure_count` / `failure_rate` | Overview の「Subagent 呼び出し」の `LAUNCH FAIL N (P%)`、tooltip の `launch fail` |
 
 `reports/summary.py` は同じ値を `launch_fail=` と表示する。`skill_ranking` の `failure_rate` は
@@ -458,100 +427,6 @@ Skill の失敗率という別の指標で、画面も `FAIL` のまま。
   すべて数える
 - `tool_response.success` や `subagent_stop.success` が `false` の過去の event も分子に入る。現行の payload に
   この 2 つは無い
-
-## `subagent_failure_trend` (Issue #60, v0.7.0〜)
-
-subagent invocation の **週次 failure_rate (起動失敗率) trend**。Quality ページで折れ線描画される。
-
-### 形
-
-```json
-[
-  {"week_start": "2026-04-21", "subagent_type": "Explore",        "count": 12, "failure_count": 2, "failure_rate": 0.166},
-  {"week_start": "2026-04-21", "subagent_type": "general-purpose", "count":  8, "failure_count": 0, "failure_rate": 0.0},
-  {"week_start": "2026-04-28", "subagent_type": "Explore",        "count": 15, "failure_count": 1, "failure_rate": 0.066}
-]
-```
-
-- `week_start`: ISO date string `"YYYY-MM-DD"`。**月曜 00:00 UTC 起算**
-  (= Sun 23:59 UTC と Mon 00:00 UTC は別 week)
-- `subagent_type`: invocation の type 名
-- `count`: 当該 (week, type) bucket の invocation 数
-- `failure_count`: そのうち `start.success=False OR stop.success=False` だった invocation 数
-- `failure_rate`: `failure_count / count` (Python float)。`count==0` bucket は構造的に
-  発生しないが、安全網として「もし 0 ならば 0.0」
-- 配列は `(week_start, subagent_type)` lexicographic 昇順で **明示 sort**
-  (`Counter.most_common` の insertion order 依存を避ける慣習を踏襲)
-- 空入力 / observed なし subagent は配列に含まれない (`[]` または該当 type のみ欠落)
-
-### 集計仕様
-
-- データ源: `analyzer.subagent.invocation_records()` 経由で `_build_invocations` +
-  `_process_bucket` と同じ invocation 同定ロジックを使う (両 hook 並列発火 / lifecycle のみ /
-  flaky 経路すべてを 1 invocation にまとめる)
-- failure 判定: 各 invocation について `start.success=False OR stop.success=False` のとき failure
-- 週境界: `datetime.fromisoformat(timestamp)` を UTC aware に正規化 → `dt.weekday()` (Mon=0..Sun=6)
-  → `(dt.date() - timedelta(days=weekday))`
-- naive timestamp safety belt: TZ 情報なしの ISO は **UTC として扱う**
-  (Python 3.11+ で local TZ shift する非対称への構造防御)
-
-### server は top-N で切らない
-
-server は **観測された全 (week, subagent_type)** を返す。クライアント側 (Quality ページ)
-は count 上位 5 type に絞って描画するが、それは **UI affordance** であり schema 仕様では
-ない。`/api/data` の programmatic な consumer は全 type の trend を受け取る前提で読む。
-client 側 top-5 と sync させたい consumer は `subagent_ranking` の `count` で再現可能
-(= `aggregate_subagents` の sort key と同一)。
-
-### 命名規約
-
-- **`subagent_<metric>_trend`** for **weekly time-series**: 後続で `subagent_duration_trend`
-  などを additive で追加できる足場。週境界は本仕様 (monday-UTC start) を踏襲する
-- 月次 / 日次 trend が必要になった場合は別キー (`subagent_<metric>_daily_trend` 等) を
-  起こす。粒度を明示する命名で混在を避ける
-
-## `compact_density` (Issue #61, v0.7.0〜)
-
-session 単位の `compact_start` 集計。histogram (`0` / `1` / `2` / `3+`) と
-worst session top 10 を返す。Quality ページの「Compact 発生密度 (per session)」
-panel が消費する。
-
-```json
-{
-  "compact_density": {
-    "histogram": {"0": 50, "1": 12, "2": 4, "3+": 2},
-    "worst_sessions": [
-      {"session_id": "abc-123", "count": 5, "project": "chirper"},
-      {"session_id": "def-456", "count": 4, "project": "claude-transcript-analyzer"}
-    ]
-  }
-}
-```
-
-### histogram bucket 仕様
-
-- key は **string で固定 4 種** (`"0" / "1" / "2" / "3+"`)。空入力でも 4 キー
-  すべて 0 で出力 (browser 側 defensive 不要を維持)
-- bucket 境界:
-  - `"0"`: session_start を持つ session のうち compact 0 件
-  - `"1"` / `"2"`: 同 1 件 / 2 件
-  - `"3+"`: 3 件以上 (3 / 4 / 5 ... すべて同じ bucket)
-
-### session pool 定義
-
-`session_start` event の `session_id` 集合を **session pool** とする。
-compact_start のみで session_start が無い orphan session_id は histogram から
-**除外** (= 0 bucket への混入を避ける) するが、`worst_sessions` には載せる。
-histogram の 0 bucket 分母を「実観測 session 数」に揃えるため。
-4 bucket の合計は `period=all` の `session_stats.total_sessions` と一致する。
-
-### worst_sessions
-
-- 全 `compact_start` を `session_id` で groupby し count 降順で **top 10** を返す
-- 同点は `session_id` 昇順で stable sort
-- 各要素 `{"session_id": str, "count": int, "project": str}`
-- `project` は当該 session の **最後に観測した** `compact_start.project` (空なら `""`)
-- 空入力なら `[]` を返す
 
 ## skill 名正規化 (Issue #74, v0.7.0〜)
 
@@ -786,8 +661,7 @@ Overview の KPI (sessions / resume rate / compactions) が使う集計。
 | `compact_count` | `compact_start` の件数。session 単位ではなく発生回数 | 同じ |
 
 - `session_id` が空の `session_start` は数えない
-- `session_start` を一度も観測していない session は数えない (`compact_density` の
-  histogram、`session_breakdown` と同じ)
+- `session_start` を一度も観測していない session は数えない (`session_breakdown` と同じ)
 
 ### period 指定時の数え方
 
@@ -817,8 +691,6 @@ period 内の `session_start` だけに絞らない理由: period より前に�
 
 ### 他の panel の件数との関係
 
-- `compact_density.histogram` の合計は、`period=all` の `total_sessions` と一致する。
-  histogram は常に全期間なので、period を指定すると一致しない
 - `session_breakdown` の行数は `total_sessions` 以下になる。`assistant_usage` の無い session を
   除外し、`TOP_N_SESSIONS` 件で打ち切るため
 

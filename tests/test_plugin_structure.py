@@ -3,9 +3,27 @@
 プラグイン構造（.claude-plugin/plugin.json, hooks/hooks.json）を検証するテスト。
 """
 import json
+import re
+import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "hooks"))
+
+import record_subagent  # noqa: E402
+import run_event  # noqa: E402
+
+# 処理が 1 つだけなので、run_event.py を通さないイベント
+_SINGLE_SCRIPT_EVENTS = {
+    "SubagentStart": "record_subagent.py",
+    "SubagentStop": "record_subagent.py",
+    "PreCompact": "record_session.py",
+    "PostCompact": "record_session.py",
+    "Notification": "record_session.py",
+    "InstructionsLoaded": "record_session.py",
+}
 
 
 class TestPluginJson:
@@ -92,41 +110,68 @@ class TestHooksJson:
                 f"コマンドに ${'{CLAUDE_PLUGIN_ROOT}'} が含まれとらんかった: {cmd}"
             )
 
-    def test_record_skill_referenced(self):
-        """record_skill.py が PostToolUse か UserPromptSubmit から参照されとることを確認する。"""
-        data = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))
-        commands = self._collect_commands(data)
-        assert any("record_skill.py" in cmd for cmd in commands)
+    def _registrations(self) -> dict[str, list[dict]]:
+        return json.loads(self.hooks_json_path.read_text(encoding="utf-8"))["hooks"]
 
-    def test_record_subagent_referenced(self):
-        """record_subagent.py が PostToolUse から参照されとることを確認する。"""
-        data = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))
-        commands = self._collect_commands(data)
-        assert any("record_subagent.py" in cmd for cmd in commands)
+    def test_each_event_starts_exactly_one_registered_script(self):
+        """Issue #86: 1 イベントにつき Python の起動は 1 回。"""
+        scripts = {
+            event: [
+                re.search(r"/hooks/(\S+)$", command).group(1)
+                for command in self._collect_commands({"hooks": {event: entries}})
+            ]
+            for event, entries in self._registrations().items()
+        }
+        dispatched = {event: ["run_event.py"] for event in run_event.STEPS}
+        single = {event: [script] for event, script in _SINGLE_SCRIPT_EVENTS.items()}
+        assert scripts == {**dispatched, **single}
 
-    def test_verify_session_referenced(self):
-        """verify_session.py が Stop から参照されとることを確認する。"""
-        data = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))
-        commands = self._collect_commands(data)
-        assert any("verify_session.py" in cmd for cmd in commands)
+    def test_registered_scripts_exist(self):
+        for command in self._collect_commands({"hooks": self._registrations()}):
+            script = command.split("${CLAUDE_PLUGIN_ROOT}/")[1]
+            assert (PROJECT_ROOT / script).is_file(), command
 
-    def test_assistant_usage_is_collected_on_stop_and_session_end(self):
+    def test_post_tool_use_covers_every_tool(self):
+        """Read や Bash の成功でもダッシュボードを復帰させるため、matcher で絞らない。"""
+        assert all("matcher" not in entry for entry in self._registrations()["PostToolUse"])
+
+    def test_failure_matcher_covers_every_recorded_tool(self):
+        """matcher から漏れた tool の失敗は、エラーも出ずに記録されない。"""
+        (entry,) = self._registrations()["PostToolUseFailure"]
+        assert set(entry.get("matcher", "").split("|")) == {"Skill"} | record_subagent._SUBAGENT_TOOL_NAMES
+
+
+class TestRunEventSteps:
+    """run_event.py が、各イベントで必要な処理を漏らさない。"""
+
+    @pytest.mark.parametrize("event", [
+        "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "UserPromptExpansion",
+    ])
+    def test_skills_are_recorded(self, event):
+        assert "record_skill" in run_event.STEPS[event]
+
+    @pytest.mark.parametrize("event", ["PostToolUse", "PostToolUseFailure"])
+    def test_subagents_are_recorded(self, event):
+        assert "record_subagent" in run_event.STEPS[event]
+
+    @pytest.mark.parametrize("steps", [s for s in run_event.STEPS.values() if "launch_dashboard" in s])
+    def test_recording_does_not_wait_for_the_dashboard(self, steps):
+        """応答しないダッシュボードの判定中に hook が打ち切られても、記録は残る。"""
+        recorders = [step for step in steps if step.startswith("record_")]
+        assert recorders
+        assert max(map(steps.index, recorders)) < steps.index("launch_dashboard")
+
+    def test_session_is_verified_on_stop(self):
+        assert "verify_session" in run_event.STEPS["Stop"]
+
+    @pytest.mark.parametrize("event", ["Stop", "SessionEnd"])
+    def test_assistant_usage_is_collected(self, event):
         """Issue #141: 最後の Stop より後に終わった subagent の usage は SessionEnd で拾う。"""
-        hooks = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))["hooks"]
-        for event_name in ("Stop", "SessionEnd"):
-            commands = self._collect_commands({"hooks": {event_name: hooks[event_name]}})
-            assert any("record_assistant_usage.py" in cmd for cmd in commands), event_name
+        assert "record_assistant_usage" in run_event.STEPS[event]
 
-    def test_launch_archive_referenced_on_session_start(self):
-        """Issue #30 Phase C: launch_archive.py が SessionStart に登録されとる。"""
-        data = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))
-        session_start = data["hooks"]["SessionStart"]
-        commands = []
-        for entry in session_start:
-            for hook in entry.get("hooks", []):
-                if hook.get("type") == "command":
-                    commands.append(hook["command"])
-        assert any("launch_archive.py" in cmd for cmd in commands)
+    def test_archive_is_launched_on_session_start(self):
+        """Issue #30 Phase C"""
+        assert "launch_archive" in run_event.STEPS["SessionStart"]
 
 
 class TestPhase30Files:

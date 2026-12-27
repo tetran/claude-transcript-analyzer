@@ -61,7 +61,7 @@
   };
   function setConnStatus(state) {
     // Issue #83: heartbeat 状態は connStatus DOM 不在 / 削除時にも sync させる。
-    // (connStatus は footer に居住するので 4 ページ全てに必ずあるが、防衛的に
+    // (connStatus は footer に居住するので全ページに必ずあるが、防衛的に
     //  ガードより前に書く。)
     if (window.__heartbeat) window.__heartbeat.setState(state);
     const el = document.getElementById('connStatus');

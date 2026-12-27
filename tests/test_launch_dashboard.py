@@ -37,6 +37,10 @@ from unittest import mock
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).parent.parent / "hooks"))
+
+import run_event  # noqa: E402
+
 _LAUNCH_PATH = Path(__file__).parent.parent / "hooks" / "launch_dashboard.py"
 _SERVER_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 
@@ -505,36 +509,20 @@ class TestPerformance:
 # 結合スモーク — 実スクリプトを subprocess で起動し fork-and-detach を検証
 # ----------------------------------------------------------------------------
 
-class TestHooksJsonRegistration:
-    """Issue #26: `launch_dashboard.py` が plan v4 で指示された 4 hook すべてに登録されていること。
+class TestEventRegistration:
+    """Issue #26: SessionStart / UserPromptExpansion / UserPromptSubmit / PostToolUse の
+    4 イベントすべてで `launch_dashboard.py` が動くこと。
 
-    SessionStart / UserPromptExpansion / UserPromptSubmit / PostToolUse の 4 経路で
-    べき等 launcher が並列発火するのが Issue #14 plan v4 の AC。
-    過去 Phase C PR (#25) で UserPromptExpansion が登録漏れしていたのを Issue #26 で修正。
+    過去 Phase C PR (#25) で UserPromptExpansion が登録漏れしていた。
+    イベントから run_event.py への登録は test_plugin_structure.py で見る。
     """
 
-    @staticmethod
-    def _load_hooks_json():
-        path = Path(__file__).parent.parent / "hooks" / "hooks.json"
-        return json.loads(path.read_text(encoding="utf-8"))["hooks"]
-
-    @pytest.mark.parametrize(
-        "event",
-        ["SessionStart", "UserPromptExpansion", "UserPromptSubmit", "PostToolUse"],
-    )
-    def test_launch_dashboard_registered_on_event(self, event):
-        """指定 event の hook entries に launch_dashboard.py を呼ぶ command が含まれる。"""
-        hooks = self._load_hooks_json()
-        assert event in hooks, f"{event} が hooks.json に存在しない"
-        commands = [
-            h["command"]
-            for entry in hooks[event]
-            for h in entry["hooks"]
-            if h.get("type") == "command"
-        ]
-        assert any("launch_dashboard.py" in cmd for cmd in commands), (
-            f"{event} に launch_dashboard.py が登録されていない (commands: {commands})"
-        )
+    def test_launched_on_exactly_the_events_it_expects(self, tmp_path):
+        """知らないイベントで起動されると URL を通知できないので、過不足なく一致させる。"""
+        mod = load_launch_module(tmp_path / "server.json")
+        launched_on = {event for event, steps in run_event.STEPS.items() if "launch_dashboard" in steps}
+        assert launched_on == {"SessionStart", "UserPromptExpansion", "UserPromptSubmit", "PostToolUse"}
+        assert launched_on == mod._EXPECTED_HOOK_EVENTS
 
 
 @pytest.mark.skipif(

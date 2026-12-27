@@ -98,16 +98,19 @@ _HANDLERS = {
 }
 
 
+def handle(data: dict) -> None:
+    handler = _HANDLERS.get(data.get("hook_event_name", ""))
+    if handler:
+        handler(data)
+
+
 def main() -> None:
     raw = sys.stdin.read()
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         sys.exit(0)
-
-    handler = _HANDLERS.get(data.get("hook_event_name", ""))
-    if handler:
-        handler(data)
+    handle(data)
 
 
 if __name__ == "__main__":

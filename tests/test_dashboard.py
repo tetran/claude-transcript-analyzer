@@ -711,8 +711,8 @@ class TestSessionStats:
         assert s["total_sessions"] == 0
         assert s["resume_count"] == 0
 
-    def test_total_sessions_matches_compact_histogram_total(self, tmp_path):
-        """session 数と compact histogram の合計が同じ母集団になる (Issue #148)"""
+    def test_total_sessions_counts_unique_started_sessions(self, tmp_path):
+        """同じ session の再発火・空の session_id・session_start の無い session を数えない (Issue #148)"""
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
         events = [
             {"event_type": "session_start", "source": "startup", "session_id": "s1", "timestamp": "2026-01-01T00:00:00+00:00"},
@@ -724,7 +724,6 @@ class TestSessionStats:
         ]
         data = mod.build_dashboard_data(events)
         assert data["session_stats"]["total_sessions"] == 2
-        assert sum(data["compact_density"]["histogram"].values()) == 2
 
     def test_session_stats_zero_when_no_sessions(self, tmp_path):
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
@@ -1116,8 +1115,6 @@ _DASHBOARD_DATA_SCHEMA = {
     "skill_cooccurrence": list,
     "skill_cooccurrence_llm_only": list,
     "project_skill_matrix": dict,
-    "subagent_failure_trend": list,
-    "compact_density": dict,
     "session_stats": dict,
     "health_alerts": list,
     "skill_invocation_breakdown": list,
@@ -1165,6 +1162,11 @@ class TestBuildDashboardDataSchemaCharacterization:
             assert isinstance(data[key], expected_type), (
                 f"{key} の型が {expected_type.__name__} でない: {type(data[key]).__name__}"
             )
+
+    def test_subagent_ranking_item_keys(self, tmp_path):
+        mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
+        [item] = mod.build_dashboard_data(self._sample_events())["subagent_ranking"]
+        assert set(item) == {"name", "count", "failure_count", "failure_rate", "avg_duration_ms"}
 
     def test_period_toggle_key_set_stable(self, tmp_path):
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")

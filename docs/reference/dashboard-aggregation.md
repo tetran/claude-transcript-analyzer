@@ -199,15 +199,15 @@ def test_skill_kinds_total_matches_aggregate_skills_when_below_cap(self):
 
 `/api/data` に period toggle (例: 7d / 30d / all) を入れるとき、`build_dashboard_data` の全 field を **「filter していい / だめ / N/A」の3群に分類** してから入れる (Issue #85)。pre-filter and hope は silent under-counting を生む。
 
-### 23-field 分類マップ
+### 21-field 分類マップ
 
 | 群 | field | 判定基準 |
 |---|---|---|
 | **Period-applicable (15)** — KPI / Overview / Patterns / Sessions | `total_events`, `skill_kinds_total`, `subagent_kinds_total`, `project_total` (KPI) / `skill_ranking`, `subagent_ranking`, `daily_trend`, `project_breakdown`, `model_distribution` (Overview) / `hourly_heatmap`, `skill_cooccurrence`, `skill_cooccurrence_llm_only`, `project_skill_matrix` (Patterns) / `session_stats` (Issue #114), `session_breakdown` (Sessions) | usage event の集約で、窓を狭めても意味が壊れない |
-| **Full-period (5)** — Quality / Surface | `subagent_failure_trend` (週バケッ: 7d だと 1 bucket になり trend として無意味) / `compact_density` (Quality) / `skill_invocation_breakdown`, `skill_lifecycle` (`first_seen`/`last_seen` は lifetime 必須), `skill_hibernating` (Surface) | 観測窓不変。filter すると意味が壊れる |
+| **Full-period (3)** — Surface | `skill_invocation_breakdown`, `skill_lifecycle` (`first_seen`/`last_seen` は lifetime 必須), `skill_hibernating` | 観測窓不変。filter すると意味が壊れる |
 | **Filtering-N/A (3)** — metadata | `last_updated`, `health_alerts`, `period_applied` (echo 用追加 field) | response metadata、filter とは独立 |
 
-判定ルール: **集計の cardinal 単位が period より粗いものは full-period 群**。週バケッを 7d 窓で出すと 1 bucket だけで trend 表示が壊れる、が典型。
+判定ルール: **集計の cardinal 単位が period より粗いものは full-period 群**。週ごとの集計を 7d 窓で出すと 1〜2 点しか残らず、推移として読めない、が典型。
 
 ### Two-flavor 規約: `_raw` と `_usage` を別変数に
 
@@ -286,10 +286,6 @@ production 経路 (`_serve_api()`) は `now=None` のまま real-time 動作 (`N
 1. `grep -nE 'datetime\.now|time\.time|time\.monotonic' dashboard/` で wall-clock site を全列挙
 2. それぞれが `now=` keyword を受けるか確認、受けないものを extend
 3. **chain の途中で止めない**: top-level だけ受けても aggregator まで伝播しないと false confidence (test seems deterministic but flakes intermittently)
-
-#### 残余 wall-clock gap の document
-
-`analyzer/subagent.py` 内部の `datetime.now()` は plumb されていない (= ungated)。これは intentional な gap: 該当 field (`subagent_failure_trend` 等) は **full-period 群** なので、`period="all"` と `period="7d"` 両方とも同じ wall-clock instant (μs 内) を見て同 bucket に入る → equality は成立する。**deliberate な gap を doc に残す** ことで future maintainer が「why isn't this plumbed?」で迷わない。
 
 #### `last_updated` も `now=` 経由
 

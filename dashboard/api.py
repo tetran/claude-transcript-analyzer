@@ -8,13 +8,12 @@ from typing import Optional
 
 # Issue #99 / v0.8.0: session_breakdown for `/api/data` (cost / token / model 内訳)
 from analyzer.cost import TOP_N_SESSIONS, aggregate_model_distribution, aggregate_session_breakdown
-from analyzer.subagent import aggregate_subagent_failure_trend, aggregate_subagent_metrics
+from analyzer.subagent import aggregate_subagent_metrics
 
 from dashboard.aggregate import (
     _filter_events_by_period,
     _filter_usage_events,
     _now_iso,
-    aggregate_compact_density,
     aggregate_daily,
     aggregate_hourly_heatmap,
     aggregate_project_skill_matrix,
@@ -41,7 +40,7 @@ def build_dashboard_data(
 
     period: "7d" / "30d" / "90d" / "all" (それ以外は "all" 相当)。
       Overview / Patterns / Sessions / KPI counter の field は period 適用後の events で集計する。
-      Quality / Surface の field は **常に全期間** で集計する (period 不変)。
+      Surface の field は **常に全期間** で集計する (period 不変)。
     now: test 注入用。指定時は last_updated もこの値で override する (drift guard test 用途)。
     """
     # period 適用 view と未 filter view の二経路で aggregator に渡す。
@@ -99,8 +98,6 @@ def build_dashboard_data(
         # browser 側では絞り込まず、除いた版も events から集計して返す。
         "skill_cooccurrence_llm_only": aggregate_skill_cooccurrence(period_events_raw, include_manual=False),
         "project_skill_matrix": aggregate_project_skill_matrix(period_events_raw),
-        "subagent_failure_trend": aggregate_subagent_failure_trend(events),
-        "compact_density": aggregate_compact_density(events),
         "session_stats": aggregate_session_stats(events, period_events=period_events_raw),
         "health_alerts": load_health_alerts(),
         "skill_invocation_breakdown": aggregate_skill_invocation_breakdown(events),

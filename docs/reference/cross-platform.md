@@ -12,7 +12,7 @@
 
 `commands/usage-dashboard.md` / `usage-summary.md` / `usage-export-html.md` の本文は **`python3 ${CLAUDE_PLUGIN_ROOT}/...`** をハードコードしている。`hooks/hooks.json` だけ launcher 規約を変えても、`/usage-dashboard` 等のスラッシュコマンドが Windows でサイレント失敗する。
 
-**ルール**: `${CLAUDE_PLUGIN_ROOT}/...` を resolve するエントリーポイントは `hooks/hooks.json` 本体 **and** `commands/*.md` 本体の **両方** を必ず一貫して扱う。新しい launcher 戦略を入れるときは 28+ 箇所を一度にスイープ（§2 の数値参照）。
+**ルール**: `${CLAUDE_PLUGIN_ROOT}/...` を resolve するエントリーポイントは `hooks/hooks.json` 本体 **and** `commands/*.md` 本体の **両方** を必ず一貫して扱う。新しい launcher 戦略を入れるときは 26 箇所を一度にスイープ（§2 の数値参照）。
 
 ### 2. `cwd` から transcript のパスを組み立てない
 
@@ -106,11 +106,11 @@ A: pid=100 を読む → B: クラッシュ → C: pid=300 で起動・新 serve
 
 launcher 文字列を変える場合は、**すべて同時** に変更する。最新分布：
 
-- `hooks/hooks.json`: **20** occurrences
+- `hooks/hooks.json`: **13** occurrences
 - `commands/*.md`: **13** occurrences (5 ファイル合計)
 - `install/merge_settings.py`: 削除済（Issue #11）
 
-合計 **33 サイト**。1 箇所だけ変えると drift する。grep one-liner で sweep を確認:
+合計 **26 サイト**。1 箇所だけ変えると drift する。grep one-liner で sweep を確認:
 
 ```bash
 grep -rn 'CLAUDE_PLUGIN_ROOT' hooks/hooks.json commands/*.md
@@ -121,7 +121,7 @@ grep -rn 'CLAUDE_PLUGIN_ROOT' hooks/hooks.json commands/*.md
 1. Issue #33 の case table（A〜H）を再読
 2. Windows GitHub Actions runner（`windows-latest`）で動作確認
 3. macOS Homebrew Python（`brew install python3` 単体）で動作確認
-4. 上記 33 サイトすべての一括変更パッチを用意
+4. 上記 26 サイトすべての一括変更パッチを用意
 
 3 つ未確認の段階で実装に進めない。
 

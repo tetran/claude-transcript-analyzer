@@ -162,13 +162,13 @@ class TestCooccurrenceToggleBehavior:
         assert after["pressed"] == ["exclude"]
 
     def test_selection_survives_refresh_on_another_page(self):
-        *_, on_quality, back = _run([
+        *_, on_surface, back = _run([
             ["click", "exclude"],
-            ["navigate", "quality"],
+            ["navigate", "surface"],
             ["refresh", _data(_INCLUDED, _UPDATED_LLM_ONLY)],
             ["navigate", "patterns"],
         ])
-        assert on_quality["rows"] == _LLM_ONLY_ROWS  # 別ページの表示中は描き直さない
+        assert on_surface["rows"] == _LLM_ONLY_ROWS  # 別ページの表示中は描き直さない
         assert back["rows"] == _UPDATED_LLM_ONLY_ROWS
         assert back["pressed"] == ["exclude"]
 

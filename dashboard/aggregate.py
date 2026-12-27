@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from analyzer.session import count_sessions, started_session_ids
+from analyzer.session import count_sessions
 from analyzer.slash_command import resolve_slash_commands
 from analyzer.subagent import (
     _bucket_events,
@@ -36,12 +36,12 @@ def _filter_events_by_period(
     *,
     now: Optional[datetime] = None,
 ) -> list[dict]:
-    """Overview / Patterns / Sessions aggregator にのみ渡す view を返す。Quality / Surface aggregator は unfiltered events を受ける (Issue #85 plan §3 Step 1).
+    """Overview / Patterns / Sessions aggregator にのみ渡す view を返す。Surface aggregator は unfiltered events を受ける (Issue #85 plan §3 Step 1).
 
-    使い分け契約 (Quality / Surface 系の filtering を防ぐため、build_dashboard_data の call site で
+    使い分け契約 (Surface 系の filtering を防ぐため、build_dashboard_data の call site で
     本 helper を呼ばないことで対応する。本 helper は誤用防止のため call site でのみ使う):
       - period 適用 field (KPI / Overview / Patterns / Sessions) には本 view を渡す
-      - 全期間 field (Quality / Surface) には未 filter events を渡す
+      - 全期間 field (Surface) には未 filter events を渡す
 
     `period` が allow-list (`7d` / `30d` / `90d` / `all`) 以外、または `all` のときは
     events を index 同値で返す (parse 不能 timestamp も保持)。
@@ -58,7 +58,7 @@ def _filter_events_by_period(
          構築する (= canonical 経路と同一の同定 / pairing semantic を再利用)。
          pair (= invocation の全 event + paired stop) のうち 1 event でも第一段で
          kept なら、pair 内全 event を再 include する。
-         これにより `failure_rate` / `avg_duration_ms` / pXX duration が period
+         これにより `failure_rate` / `avg_duration_ms` が period
          boundary 跨ぎで silent drift しないことを構造的に保証する。
          clock skew で `ts > now` と落ちた stop は第一段の排除を尊重し、
          pair 一括 include の対象から除外する (codex round 2 / Issue #85)。
@@ -380,9 +380,9 @@ def aggregate_hourly_heatmap(usage_events: list[dict]) -> dict:
         except (TypeError, ValueError):
             continue
         if dt.tzinfo is None:
-            # naive datetime は UTC として扱う (`subagent_metrics._week_start_iso`
-            # と同じ policy)。`rescan_transcripts.py --append` 経由で過去 transcript
-            # から再投入された event が naive のまま流れるケースで silent drop しない
+            # naive datetime は UTC として扱う。`astimezone()` に直接渡すと local TZ と
+            # 解釈されて時刻がずれる。`rescan_transcripts.py --append` 経由で過去 transcript
+            # から再投入された event が naive のまま流れるケースがあるため、drop もしない
             # (Issue #71)。
             dt = dt.replace(tzinfo=timezone.utc)
         hour_dt = dt.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
@@ -664,66 +664,6 @@ def aggregate_skill_hibernating(
         "scope_note": "user-level only",
         "active_excluded_count": active_excluded_count,
     }
-
-
-def aggregate_compact_density(events: list[dict], top_n: int = TOP_N) -> dict:
-    """session 単位 compact_start を集計し histogram (0/1/2/3+) と worst_sessions を返す。
-
-    histogram bucket:
-      - "0": session_start を持つ session のうち compact_start 0 件
-      - "1" / "2": 同 1 件 / 2 件
-      - "3+": 同 3 件以上 (3 / 4 / 5 ... すべて同じ bucket)
-
-    session pool は **session_start event の session_id 集合**。compact_start のみで
-    session_start が無い orphan session_id は histogram から除外 (= 0 bucket への
-    混入を避ける) するが worst_sessions には載せる。histogram の 0 bucket 分母を
-    「実観測 session 数」に揃えるため。
-
-    worst_sessions: 全 compact_start を session_id で groupby し count 降順で top_n。
-    同点は session_id 昇順。各要素 `{"session_id": str, "count": int, "project": str}`。
-    project は当該 session の **最後に観測した** compact_start.project (空なら "")。
-
-    返り値:
-      `{"histogram": {"0": int, "1": int, "2": int, "3+": int},
-        "worst_sessions": [{"session_id": str, "count": int, "project": str}]}`
-    """
-    session_pool = started_session_ids(events)
-    compact_count_by_session: Counter = Counter()
-    last_project_by_session: dict[str, str] = {}
-    for ev in events:
-        et = ev.get("event_type")
-        session = ev.get("session_id", "")
-        if not session:
-            continue
-        if et == "compact_start":
-            compact_count_by_session[session] += 1
-            project = ev.get("project", "")
-            last_project_by_session[session] = project
-
-    histogram = {"0": 0, "1": 0, "2": 0, "3+": 0}
-    for session in session_pool:
-        count = compact_count_by_session.get(session, 0)
-        if count == 0:
-            histogram["0"] += 1
-        elif count == 1:
-            histogram["1"] += 1
-        elif count == 2:
-            histogram["2"] += 1
-        else:
-            histogram["3+"] += 1
-
-    worst_sessions = [
-        {
-            "session_id": session,
-            "count": count,
-            "project": last_project_by_session.get(session, ""),
-        }
-        for session, count in compact_count_by_session.items()
-    ]
-    worst_sessions.sort(key=lambda r: (-r["count"], r["session_id"]))
-    worst_sessions = worst_sessions[:top_n]
-
-    return {"histogram": histogram, "worst_sessions": worst_sessions}
 
 
 def aggregate_session_stats(
