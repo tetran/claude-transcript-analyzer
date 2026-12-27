@@ -1,9 +1,9 @@
 """tests/test_dashboard_sessions_ui.py — Issue #103 Sessions ページ UI 構造 + 振る舞い。
 
-Sessions ページ (5 番目のタブ / hash route `#/sessions`) の以下を pin する:
+Sessions ページ (4 番目のタブ / hash route `#/sessions`) の以下を pin する:
 
 1. Template 構造:
-   - nav 5 タブ化 (Overview / Patterns / Quality / Surface / Sessions)
+   - nav 4 タブ (Overview / Patterns / Surface / Sessions)
    - `<section data-page="sessions">` の存在 + 主要 DOM ID (`sessionsKpi` / `sessionsTable` /
      `sessionsSub`) + colgroup 12 列 + thead 2 行 (group-row + data-row)
    - help-pop: `hp-sessions` / `hp-tokens` / `hp-cost` / `hp-tier`
@@ -68,16 +68,16 @@ class TestSessionsPageTemplate:
         assert 'href="#/sessions"' in template, "nav に href=#/sessions が無い"
         assert 'data-page-link="sessions"' in template, "data-page-link=sessions が無い"
 
-    def test_nav_has_five_links_in_order(self):
-        """nav に 5 タブ (Overview / Patterns / Quality / Surface / Sessions) が
+    def test_nav_has_four_links_in_order(self):
+        """nav に 4 タブ (Overview / Patterns / Surface / Sessions) が
         この順番で並ぶ (Sessions は最後 = period toggle の前)。"""
         template = _load_template()
         positions = []
-        for path in ['#/', '#/patterns', '#/quality', '#/surface', '#/sessions']:
+        for path in ['#/', '#/patterns', '#/surface', '#/sessions']:
             idx = template.index(f'href="{path}"')
             positions.append((idx, path))
         assert positions == sorted(positions), \
-            f"nav 順序が overview→patterns→quality→surface→sessions でない: {positions}"
+            f"nav 順序が overview→patterns→surface→sessions でない: {positions}"
 
     def test_template_has_sessions_section(self):
         """<section data-page="sessions"> が存在する。"""

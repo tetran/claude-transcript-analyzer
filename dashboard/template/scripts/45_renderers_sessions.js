@@ -10,7 +10,7 @@
   //  test (tests/test_dashboard_sessions_ui.py) から個別呼び出して検証する。
   //
   //  page-scoped early-out: body[data-active-page="sessions"] 以外では
-  //  DOM を触らない (Surface / Quality 系 renderer 慣習踏襲)。
+  //  DOM を触らない (Surface 系 renderer 慣習踏襲)。
   // ============================================================
   (function(){
     function formatCostUsd(n) {

@@ -252,9 +252,8 @@ dispatch table) も `docs/transcript-format.md` に集約。
   - token の値が整数でない → その行を drop。欠損と `null` だけは `0` として読む。
     小数、数字の文字列、空文字、`false` なども整数とみなさない
   - timestamp parse 失敗 / 空 → drop
-  - naive datetime も UTC として扱わず drop (= 既存
-    `analyzer.subagent._week_start_iso` の safety belt 規律とは別。本 event は
-    transcript の `+00:00` 付き ISO のみを正とする)
+  - naive datetime も UTC として扱わず drop (= `aggregate_hourly_heatmap` などが従う
+    「naive は UTC とみなす」規則とは別。本 event は transcript の `+00:00` 付き ISO のみを正とする)
 - **archive tier 2 dispatch**: `assistant_usage` event は
   `(session_id, message_id)` の secondary key を持つので、`analyzer/archive/usage.py`
   の `_TIER2_DISPATCH` table に `assistant_usage` → `message_id` を additive で

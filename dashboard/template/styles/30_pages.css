@@ -82,13 +82,12 @@
     outline: 2px solid var(--peri);
     outline-offset: 2px;
   }
-  /* Quality / Surface 表示時は toggle 非表示 (router の body.dataset.activePage 既存契約). */
-  body[data-active-page="quality"] #periodToggle,
+  /* Surface 表示時は toggle 非表示 (router の body.dataset.activePage 既存契約). */
   body[data-active-page="surface"] #periodToggle {
     display: none;
   }
 
-  /* Patterns / Quality / Surface タブの連続する panel 間マージン (Issue #71)。
+  /* Patterns / Surface タブの連続する panel 間マージン (Issue #71)。
      Overview は `.two-up` gap + 後続 panel の inline `margin-top:14px` で既に
      間隔が確保されている。adjacent-sibling combinator なので 1 件目の panel
      には影響せず、`<header>` の margin-bottom が先頭間隔を決める。 */

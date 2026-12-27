@@ -142,9 +142,8 @@ class TestAggregateHourlyHeatmap:
     def test_naive_timestamp_treated_as_utc(self, tmp_path):
         """Issue #71 Finding 2: naive datetime は UTC として扱う。
 
-        `subagent_metrics._week_start_iso` と同じ policy。`rescan_transcripts.py
-        --append` 経由で過去 transcript から再投入された event が naive のまま
-        流れるケースで、heatmap だけ silent drop されると集計の整合性が崩れる。
+        `rescan_transcripts.py --append` 経由で過去 transcript から再投入された event が
+        naive のまま流れるケースで silent drop すると、他の集計と件数が合わなくなる。
         """
         mod = load_dashboard_module(tmp_path / "nonexistent.jsonl")
         usage_events = [

@@ -10,7 +10,6 @@
   const HASH_TO_PAGE = {
     '': 'overview', '#': 'overview', '#/': 'overview',
     '#/patterns': 'patterns',
-    '#/quality': 'quality',
     '#/surface': 'surface',
     '#/sessions': 'sessions',
   };

@@ -1,6 +1,6 @@
 """scripts/build_demo_fixture.py — README 用デモスクショ生成 fixture。
 
-`/tmp/demo-fixture/dashboard-demo.html` に 4 タブ全て埋まった合成 dashboard を
+`/tmp/demo-fixture/dashboard-demo.html` に 4 ページ全て埋まった合成 dashboard を
 出力する。プロジェクト名 / skill 名 / subagent 名は架空のものを使い、リアルな
 利用パターンを模倣する (60 日分のヒストリー、共起、トレンド、警告色帯域)。
 
@@ -11,7 +11,7 @@
 設計判断:
 - `random.Random(42)` で seed 固定、再実行で同じ画面が出る (PR diff 安定)
 - skill/project 名は意味の通る demo 用 (acme-saas, frontend-design など)
-- 全 4 panel が meaningful に埋まる: Quality は failure / compact の両方に
+- 全 4 ページが meaningful に埋まる: Overview の起動失敗率と compactions の KPI にも
   しっかり数字を作る
 - Surface の hibernating panel 用に SKILL.md fixture を `skills/` 配下に作成
 """
@@ -272,7 +272,7 @@ def build_events() -> list[dict]:
                 name, d, project=project, sess=sess, avg_ms=avg_ms,
                 success=success, hour=hour))
 
-    # ── (3) session_start events (compact density 用 0-bucket 確保) ──
+    # ── (3) session_start events ──
     # 全 session に session_start を 1 件付ける (collected so far から unique を取る)
     seen_sessions = {ev["session_id"] for ev in events if ev.get("session_id")}
     for sess in seen_sessions:
@@ -280,11 +280,11 @@ def build_events() -> list[dict]:
         d = RNG.uniform(1, 60)
         events.append(make_session_start(d, sess=sess))
 
-    # ── (4) compact_start events (Quality / compact density panel) ──
-    # 一部の session に compact 1〜4 回を割り振る (worst session 演出)
+    # ── (4) compact_start events (Overview の compactions KPI) ──
+    # 一部の session に compact 1〜4 回を割り振る
     sessions_for_compact = list(seen_sessions)
     RNG.shuffle(sessions_for_compact)
-    # histogram: 1 compact = 35 sessions, 2 = 18, 3+ = 9
+    # (session あたりの compact 回数, session 数)
     pools = [(1, 35), (2, 18), (3, 5), (4, 3), (5, 1)]
     pool_idx = 0
     for n, k in pools:

@@ -109,58 +109,6 @@
               '<span class="lbl">events</span><span class="val">' + fmtN(c) + '</span>'
       };
     }
-    if (kind === 'percentile') {
-      // subagent percentile row (Issue #60 / A5)
-      const name = el.getAttribute('data-name') || '';
-      const p50 = el.getAttribute('data-p50') || '';
-      const p90 = el.getAttribute('data-p90') || '';
-      const p99 = el.getAttribute('data-p99') || '';
-      return {
-        kind: 'percentile',
-        html: '<span class="ttl">' + esc(name) + '</span>' +
-              '<span class="lbl">p50</span><span class="val">' + fmtDur(p50) + '</span>' +
-              ' <span class="lbl">p90</span><span class="val">' + fmtDur(p90) + '</span>' +
-              ' <span class="lbl">p99</span><span class="val">' + fmtDur(p99) + '</span>'
-      };
-    }
-    if (kind === 'trend') {
-      // subagent failure weekly trend point (Issue #60 / B3)
-      const name = el.getAttribute('data-name') || '';
-      const w = el.getAttribute('data-w') || '';
-      const rate = parseFloat(el.getAttribute('data-rate') || '0');
-      const fc = el.getAttribute('data-fc') || '0';
-      const c = el.getAttribute('data-c') || '0';
-      return {
-        kind: 'trend',
-        html: '<span class="ttl">' + esc(name) + '</span>' +
-              '<span class="lbl">' + esc(w) + '</span>' +
-              '<span class="val">' + Math.round(rate * 100) + '% (' + fc + '/' + c + ')</span>'
-      };
-    }
-    if (kind === 'histogram') {
-      // compact density histogram bar (Issue #61 / A3)
-      const bucket = el.getAttribute('data-bucket') || '';
-      const c = el.getAttribute('data-c') || '0';
-      return {
-        kind: 'histogram',
-        html: '<span class="ttl">' + esc(bucket) + ' compact(s)</span>' +
-              '<span class="lbl">sessions</span><span class="val">' + fmtN(c) + '</span>'
-      };
-    }
-    if (kind === 'worst-session') {
-      // worst-session row (Issue #61 / A3)
-      const sid = el.getAttribute('data-sid') || '';
-      const proj = el.getAttribute('data-proj') || '';
-      const c = el.getAttribute('data-c') || '0';
-      const projDisplay = proj === '' ? '（不明）' : proj;
-      return {
-        kind: 'worst-session',
-        html: '<span class="ttl">' + esc(sid) + '</span>' +
-              '<span class="lbl">project</span><span class="val">' + esc(projDisplay) + '</span>' +
-              '<span class="sep">·</span>' +
-              '<span class="lbl">compacts</span><span class="val">' + fmtN(c) + '</span>'
-      };
-    }
     if (kind === 'source') {
       // slash command source breakdown row (Issue #62 / A4)
       const name = el.getAttribute('data-name') || '';

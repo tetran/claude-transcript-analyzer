@@ -1,15 +1,19 @@
 """tests/test_dashboard_help_popup.py — Issue #180: help popup を画面内に収める。
 
 80_help_popup.js を Node + DOM stub で動かし、resize 後の popup の左右の位置を検証する。
+あわせて、Subagent 起動失敗率の help の文言を検証する (Issue #132)。
 """
 # pylint: disable=line-too-long
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from _dashboard_template_loader import load_assembled_template
 
 _HELP_POPUP_JS = Path(__file__).parent.parent / "dashboard" / "template" / "scripts" / "80_help_popup.js"
 
@@ -98,3 +102,15 @@ def test_previous_shift_is_cleared_on_recalculation():
     assert _place(button_left=150, pop_width=380, widths=[320, 400]) == [{"place": "left", "left": 8, "right": 312}, *fresh]
     wide = _place(button_left=150, pop_width=380, widths=[320, 1280])[-1]
     assert wide == {"place": "right", "left": 142, "right": 522}
+
+
+def test_launch_failure_help_states_what_is_counted():
+    """起動失敗率を出す panel の help が、分子・分母・起動後の失敗の扱いを書いている (Issue #132)"""
+    template = load_assembled_template()
+    body = re.search(r'id="hp-rank-sub".*?<span class="pop-body">(.*?)</span>', template, re.S).group(1)
+    assert "PostToolUseFailure(Task|Agent)" in body
+    assert "失敗した分" in body and "全呼び出し" in body
+    assert "再開" in body
+    assert "起動後の失敗は含まない" not in body
+    assert "同期実行で文章を出力する前に API エラーで終わったものを含み" in body
+    assert "バックグラウンド実行の途中などの失敗は含まない" in body

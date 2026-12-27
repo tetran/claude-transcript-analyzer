@@ -153,11 +153,3 @@
     }
   }
 
-  function fmtDur(ms) {
-    if (ms == null || ms === '') return '-';
-    const v = Number(ms);
-    if (!isFinite(v)) return '-';
-    if (v >= 1000) return (v / 1000).toFixed(1) + 's';
-    return Math.round(v) + 'ms';
-  }
-
