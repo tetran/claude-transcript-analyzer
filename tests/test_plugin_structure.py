@@ -154,6 +154,13 @@ class TestRunEventSteps:
     def test_subagents_are_recorded(self, event):
         assert "record_subagent" in run_event.STEPS[event]
 
+    @pytest.mark.parametrize("steps", [s for s in run_event.STEPS.values() if "launch_dashboard" in s])
+    def test_recording_does_not_wait_for_the_dashboard(self, steps):
+        """応答しないダッシュボードの判定中に hook が打ち切られても、記録は残る。"""
+        recorders = [step for step in steps if step.startswith("record_")]
+        assert recorders
+        assert max(map(steps.index, recorders)) < steps.index("launch_dashboard")
+
     def test_session_is_verified_on_stop(self):
         assert "verify_session" in run_event.STEPS["Stop"]
 
