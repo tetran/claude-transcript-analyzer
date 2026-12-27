@@ -235,8 +235,8 @@ class TestFilterEventsByPeriod:
             stop_A      @ cutoff+5s   (cutoff 内, 保持)
 
         期待: 逆経路で stop_A → lifecycle_A を再 include (subagent_start なしで動作する)。
-        これにより `aggregate_subagent_metrics` の `failure_count` / `avg_duration_ms` /
-        pXX が period filter 後も full-data と一致する。
+        これにより `aggregate_subagent_metrics` の `failure_count` / `avg_duration_ms`
+        が period filter 後も full-data と一致する。
         """
         mod = self._mod(tmp_path)
         cutoff = _FIXED_NOW - timedelta(days=7)
@@ -498,8 +498,8 @@ def _make_event_set_for_period_test(now: datetime) -> list[dict]:
     - 1 日前 skill_tool (period=7d でも残る)
     - 8 日前 subagent_start + paired stop (period=7d で消える)
     - 1 日前 subagent_start + paired stop (period=7d でも残る)
-    - 60 日前 skill_tool (compact_density / lifecycle 入力用 = 全期間 field 側)
-    - 90 日前 compact_start (compact_density / session_stats 用 = 全期間)
+    - 60 日前 skill_tool (lifecycle 入力用 = 全期間 field 側)
+    - 90 日前 compact_start (session_stats 用。period=7d で消える)
     """
     return [
         {"event_type": "skill_tool", "skill": "old", "project": "p1", "session_id": "s_old",
@@ -631,8 +631,6 @@ class TestBuildDashboardDataWithPeriod:
         data_7d = mod.build_dashboard_data(events, period="7d", now=_FIXED_NOW)
 
         full_period_fields = [
-            "subagent_failure_trend",
-            "compact_density",
             # session_stats は Issue #114 で Period-applied 群へ移動
             "skill_invocation_breakdown",
             "skill_lifecycle",
@@ -1257,8 +1255,6 @@ class TestPeriodAppliedBadge:
             "hourly_heatmap": {"buckets": [], "max": 0, "total": 0},
             "skill_cooccurrence": [],
             "project_skill_matrix": {"projects": [], "skills": [], "rows": [], "covered": 0, "total": 0},
-            "subagent_failure_trend": {"weeks": [], "series": []},
-            "compact_density": {"hist": [], "worst": []},
             "session_stats": {"total_sessions": 1, "resume_rate": 0, "compact_count": 0},
             "health_alerts": [],
             "skill_invocation_breakdown": [],

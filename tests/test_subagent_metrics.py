@@ -42,7 +42,7 @@ class TestSubagentStopAgentIdDedup:
         入力順 (09 → 01 → 05) と timestamp 順 (01 → 05 → 09) が異なる構成で、
         surviving stop の timestamp が earliest (10:00:01) であることを直接 pin。
 
-        Note: public API (`aggregate_subagent_metrics` / `invocation_records`) は
+        Note: public API (`aggregate_subagent_metrics`) は
         surviving stop の timestamp を露出しないため、`_bucket_events()` を直接
         probe する。`_bucket_events` は dedup semantic の contract owner なので
         regression-pin として直 probe は適切 (reviewer iteration 2 P2 の判断)。"""
@@ -54,10 +54,6 @@ class TestSubagentStopAgentIdDedup:
         ]
         m = subagent_metrics.aggregate_subagent_metrics(events)
         assert m["Plan"]["count"] == 1
-        trend = subagent_metrics.aggregate_subagent_failure_trend(events)
-        from collections import Counter
-        ct = Counter(r["subagent_type"] for r in trend)
-        assert ct["Plan"] == 1
         _starts, stops, _lifecycle = subagent_metrics._bucket_events(events)
         plan_stops = stops[("s", "Plan")]
         assert len(plan_stops) == 1, "重複 stop が 1 件に集約される"

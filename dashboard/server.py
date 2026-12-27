@@ -97,7 +97,6 @@ from dashboard.aggregate import (  # noqa: E402
     _now_iso,
     _parse_iso_utc,
     _resolve_skills_dir,
-    aggregate_compact_density,
     aggregate_daily,
     aggregate_hourly_heatmap,
     aggregate_project_skill_matrix,
@@ -155,7 +154,6 @@ from analyzer.subagent import (  # noqa: E402
     _bucket_events,
     _build_invocations,
     _pair_invocations_with_stops,
-    aggregate_subagent_failure_trend,
     aggregate_subagent_metrics,
     usage_invocation_events,
 )
@@ -188,7 +186,6 @@ __all__ = [
     "_now_iso",
     "_parse_iso_utc",
     "_resolve_skills_dir",
-    "aggregate_compact_density",
     "aggregate_daily",
     "aggregate_hourly_heatmap",
     "aggregate_project_skill_matrix",
@@ -233,7 +230,6 @@ __all__ = [
     "_bucket_events",
     "_build_invocations",
     "_pair_invocations_with_stops",
-    "aggregate_subagent_failure_trend",
     "aggregate_subagent_metrics",
     "usage_invocation_events",
 ]
