@@ -6,7 +6,7 @@ Manually launch the claude-transcript-analyzer dashboard server (idempotent).
 > This slash command remains as a coexisting path for explicit manual launch.
 
 ```bash
-"$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/hooks/launch_dashboard.py
+"$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/hooks/launch_dashboard.py"
 ```
 
 It calls the same launcher as the hook path, so it is **idempotent**: a
@@ -31,7 +31,7 @@ cat ~/.claude/transcript-analyzer/server.json
 | `DASHBOARD_POLL_INTERVAL` | `1.0` | usage.jsonl change-detection polling interval (seconds) |
 
 ```bash
-DASHBOARD_PORT=9090 "$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/hooks/launch_dashboard.py
+DASHBOARD_PORT=9090 "$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/hooks/launch_dashboard.py"
 ```
 
 ## Stopping
@@ -50,7 +50,7 @@ When `/plugin update` refreshes UI files like `dashboard/template/shell.html`
 the old HTML in memory. To force an explicit restart, use `/restart-dashboard`:
 
 ```bash
-"$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/scripts/restart_dashboard.py
+"$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/scripts/restart_dashboard.py"
 ```
 
 ## Debug foreground launch (advanced users)
@@ -58,7 +58,7 @@ the old HTML in memory. To force an explicit restart, use `/restart-dashboard`:
 To watch server logs in the foreground, invoke `dashboard/server.py` directly:
 
 ```bash
-"$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/dashboard/server.py
+"$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/dashboard/server.py"
 ```
 
 WARNING: this path **bypasses the launcher and therefore the double-launch

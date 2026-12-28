@@ -40,14 +40,14 @@ horizon ベースは「観測した最大 archivable 月」を state に書く�
 
 ```bash
 # /usage-archive スラッシュコマンドと同じ経路 (べき等)
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py"
 
 # 動作確認用 (retention を 1 日に下げて即時 archive)
-USAGE_RETENTION_DAYS=1 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py
+USAGE_RETENTION_DAYS=1 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py"
 
 # 全期間集計が必要な分析
-python3 ${CLAUDE_PLUGIN_ROOT}/reports/summary.py --include-archive
-python3 ${CLAUDE_PLUGIN_ROOT}/reports/export_html.py --include-archive
+python3 "${CLAUDE_PLUGIN_ROOT}/reports/summary.py" --include-archive
+python3 "${CLAUDE_PLUGIN_ROOT}/reports/export_html.py" --include-archive
 ```
 
 ## 並列耐性 / observability

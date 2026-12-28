@@ -3,7 +3,7 @@
 Multi-OS Python ランチャ解決の回帰防止テスト。
 
 採用案: bash POSIX `command -v` fallback (案 J)
-    $(command -v python3 || command -v python) ${CLAUDE_PLUGIN_ROOT}/hooks/foo.py
+    $(command -v python3 || command -v python) "${CLAUDE_PLUGIN_ROOT}/hooks/foo.py"
 
 加えて全 hooks/*.py に shebang `#!/usr/bin/env python3` を付与し、
 `$()` が空展開した場合 (python3 / python どちらも不在) でも適切なエラーになるよう二重保険。
@@ -11,11 +11,15 @@ Multi-OS Python ランチャ解決の回帰防止テスト。
 このテストは以下を assert する:
     1. hooks/hooks.json の全 hook command が正規 prefix で始まる
     2. `_HOOK_SCRIPTS` の全ファイルが shebang `#!/usr/bin/env python3` で始まる
+    3. hooks.json と commands/*.md のコマンドが、空白を含むパスでも動く (Issue #188)
 """
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -42,25 +46,17 @@ _HOOK_SCRIPTS = [
 ]
 
 
+def _hook_commands() -> list[str]:
+    hooks = json.loads((PROJECT_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    return [h["command"] for entries in hooks.values() for entry in entries for h in entry["hooks"]]
+
+
 class TestHooksJsonPythonResolution:
     """hooks/hooks.json の全 command が `command -v` fallback prefix を使う。"""
 
-    def setup_method(self):
-        self.hooks_json_path = PROJECT_ROOT / "hooks" / "hooks.json"
-
-    def _collect_commands(self) -> list[str]:
-        data = json.loads(self.hooks_json_path.read_text(encoding="utf-8"))
-        commands = []
-        for hook_list in data["hooks"].values():
-            for entry in hook_list:
-                for hook in entry.get("hooks", []):
-                    if hook.get("type") == "command":
-                        commands.append(hook["command"])
-        return commands
-
     def test_all_commands_use_command_v_fallback(self):
         """全 hook command が `$(command -v python3 || command -v python) ` で始まる。"""
-        commands = self._collect_commands()
+        commands = _hook_commands()
         assert len(commands) > 0, "hooks.json に command エントリが無い"
         for cmd in commands:
             assert _LAUNCHER_PREFIX_RE.match(cmd), (
@@ -72,7 +68,7 @@ class TestHooksJsonPythonResolution:
 
         部分置換ミスやマージ事故の検知用。
         """
-        commands = self._collect_commands()
+        commands = _hook_commands()
         for cmd in commands:
             assert not cmd.startswith("python "), (
                 f"`python ` 直書きが残っとった (案 J prefix にすべき): {cmd!r}"
@@ -98,3 +94,26 @@ class TestHookScriptsHaveShebang:
             assert first_line == _SHEBANG, (
                 f"hooks/{script_name} の 1 行目が shebang やない: {first_line!r}"
             )
+
+
+def _slash_command_lines() -> list[str]:
+    return [
+        line
+        for path in sorted((PROJECT_ROOT / "commands").glob("*.md"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "${CLAUDE_PLUGIN_ROOT}" in line
+    ]
+
+
+class TestPluginRootWithSpaces:
+    """Issue #188: ホームディレクトリなどのパスに空白があっても、スクリプトを開ける。"""
+
+    @pytest.mark.parametrize("collect", [_hook_commands, _slash_command_lines])
+    def test_script_path_stays_one_argument(self, collect):
+        root = "/Users/John Doe/plugin"
+        commands = collect()
+        assert commands
+        for command in commands:
+            script = re.search(r"\$\{CLAUDE_PLUGIN_ROOT\}(/[\w/]+\.py)", command).group(1)
+            arguments = shlex.split(command.replace("${CLAUDE_PLUGIN_ROOT}", root))
+            assert root + script in arguments, command
