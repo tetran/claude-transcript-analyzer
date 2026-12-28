@@ -81,8 +81,10 @@ A: pid=100 を読む → B: クラッシュ → C: pid=300 で起動・新 serve
 `hooks/hooks.json` および `commands/*.md` は **両 launcher を fallback chain でブリッジする** 形式を採用：
 
 ```bash
-"$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/hooks/foo.py
+"$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/hooks/foo.py"
 ```
+
+スクリプトのパスも二重引用符で囲む。囲まないと、`/Users/John Doe` のように空白を含むパスが途中で区切られ、hook が終了コード 2 で終わる (Issue #188)。公式仕様も shell 形式ではこの書き方を求めている。`args` を使う形式なら引用符は要らないが、shell を通さないので `command -v` で選べない。
 
 - macOS Homebrew (`python3` のみ存在) → `command -v python3` がヒットして解決
 - Windows (`python` のみ存在) → `python3` 不在で `python` にフォールバック
