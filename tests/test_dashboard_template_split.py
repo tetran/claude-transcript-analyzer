@@ -49,7 +49,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - f10bc7e3abc1: Issue #180 狭い画面で Patterns と help popup を画面内に収める
 # - fd84af306567: v0.8.8 release / footer bump
 # - 8019911ca68b: v0.9.0 release / footer bump
-EXPECTED_TEMPLATE_SHA256 = "8019911ca68bd4aec26978823c1acfa22ac83f60a8e5372cfaa84ee5276406c4"
+# - 93a3e8c239e2: v0.9.1 release / footer bump
+EXPECTED_TEMPLATE_SHA256 = "93a3e8c239e212fffa83b1b2f8831511037d2204c3c635d51c686c81b29843c5"
 
 
 def _load_dashboard_module(tmp_path: Path):
