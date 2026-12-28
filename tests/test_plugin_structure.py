@@ -117,7 +117,7 @@ class TestHooksJson:
         """Issue #86: 1 イベントにつき Python の起動は 1 回。"""
         scripts = {
             event: [
-                re.search(r"/hooks/(\S+)$", command).group(1)
+                re.search(r"/hooks/(\w+\.py)", command).group(1)
                 for command in self._collect_commands({"hooks": {event: entries}})
             ]
             for event, entries in self._registrations().items()
@@ -128,7 +128,7 @@ class TestHooksJson:
 
     def test_registered_scripts_exist(self):
         for command in self._collect_commands({"hooks": self._registrations()}):
-            script = command.split("${CLAUDE_PLUGIN_ROOT}/")[1]
+            script = re.search(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w/]+\.py)", command).group(1)
             assert (PROJECT_ROOT / script).is_file(), command
 
     def test_post_tool_use_covers_every_tool(self):

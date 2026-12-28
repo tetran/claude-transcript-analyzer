@@ -1,7 +1,7 @@
 Restart the running claude-transcript-analyzer dashboard server.
 
 ```bash
-"$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/scripts/restart_dashboard.py
+"$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/scripts/restart_dashboard.py"
 ```
 
 `hooks/launch_dashboard.py` runs as an **idempotent spawn**, so even when a
@@ -46,5 +46,5 @@ To auto-restart from a `/plugin update` hook or similar, invoke the same
 script:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/restart_dashboard.py
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/restart_dashboard.py"
 ```
