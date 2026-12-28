@@ -1,7 +1,7 @@
 Manually archive old usage events into monthly `.jsonl.gz` files.
 
 ```bash
-"$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py
+"$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py"
 ```
 
 This walks `~/.claude/transcript-analyzer/usage.jsonl`, moves any event whose
@@ -18,7 +18,7 @@ events) or for verification.
 Override the retention window for testing:
 
 ```bash
-USAGE_RETENTION_DAYS=1 "$(command -v python3 || command -v python)" ${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py
+USAGE_RETENTION_DAYS=1 "$(command -v python3 || command -v python)" "${CLAUDE_PLUGIN_ROOT}/scripts/archive_usage.py"
 ```
 
 The job log is appended to `~/.claude/transcript-analyzer/archive.log` when

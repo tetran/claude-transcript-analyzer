@@ -78,7 +78,7 @@ UserPromptSubmit / PostToolUse hook が launch_dashboard を起動し直して *
 
 ```bash
 # 手動起動 (launcher 経由でべき等 — 既起動なら何もしない)
-python3 ${CLAUDE_PLUGIN_ROOT}/hooks/launch_dashboard.py
+python3 "${CLAUDE_PLUGIN_ROOT}/hooks/launch_dashboard.py"
 # /usage-dashboard スラッシュコマンドも同じ経路
 
 # fg debug 用に直叩きする場合は事前に既起動確認 (二重起動防止)
