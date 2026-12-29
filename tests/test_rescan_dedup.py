@@ -607,3 +607,43 @@ class TestDryRun:
         written = _run_cli(projects, *args).stdout.split()[1]
         assert written == ("8" if args else "7")
         assert f"Would write {written} of" in dry.stdout
+
+
+class TestSetAsideTranscript:
+    """Claude Code が別名で残した以前の transcript (`<session>.orphaned-*.jsonl`) (Issue #191)"""
+
+    _SET_ASIDE = "s1.orphaned-1767000000000-ab12"
+
+    def test_is_counted_as_the_original_session(self, projects, usage_file):
+        shared = _message_row("m-shared", "u1", 1)
+        _write_transcript(projects, [shared, _message_row("m-old", "u2", 2)], self._SET_ASIDE)
+        _write_transcript(projects, [shared, _message_row("m-new", "u3", 3)])
+        for _ in range(2):
+            _rescan(projects, usage_file)
+            assert _counts(usage_file) == Counter(session_start=1, assistant_usage=3)
+            assert {ev["session_id"] for ev in _events(usage_file)} == {"s1"}
+
+    def test_without_the_current_transcript(self, projects, usage_file):
+        _write_transcript(projects, [
+            _agent_row("Explore", "toolu_1", "u1", 1),
+            {**_result_row("toolu_1", "u2", 2), "toolUseResult": {"agentId": "a1"}},
+        ], self._SET_ASIDE)
+        _write_jsonl(
+            projects / "-p-proj" / "s1" / "subagents" / "agent-a1.jsonl",
+            [_message_row("m-agent", "u3", 3)],
+        )
+        _rescan(projects, usage_file)
+        assert _counts(usage_file) == Counter(session_start=1, subagent_start=1, assistant_usage=1)
+        assert {ev["session_id"] for ev in _events(usage_file)} == {"s1"}
+
+    def test_tool_finished_only_in_the_current_transcript(self, projects, usage_file, monkeypatch):
+        launch = _skill_row("k", "toolu_1", "u1", 1)
+        _write_transcript(projects, [launch], self._SET_ASIDE)
+        _write_transcript(projects, [launch, _result_row("toolu_1", "u2", 2)])
+        directory = projects / "-p-proj"
+        monkeypatch.setattr(
+            transcripts, "_find_transcript_files",
+            lambda *_: [directory / f"{self._SET_ASIDE}.jsonl", directory / "s1.jsonl"],
+        )
+        _rescan(projects, usage_file)
+        assert _skills(usage_file, "skill_tool") == ["k"]

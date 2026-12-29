@@ -50,7 +50,8 @@ _DASHBOARD_PATH = Path(__file__).parent.parent / "dashboard" / "server.py"
 # - fd84af306567: v0.8.8 release / footer bump
 # - 8019911ca68b: v0.9.0 release / footer bump
 # - 93a3e8c239e2: v0.9.1 release / footer bump
-EXPECTED_TEMPLATE_SHA256 = "93a3e8c239e212fffa83b1b2f8831511037d2204c3c635d51c686c81b29843c5"
+# - 8e7b5e201de3: v0.9.2 release / footer bump
+EXPECTED_TEMPLATE_SHA256 = "8e7b5e201de3f90fdb86afd8d444822610f2f6c17cb90a0dcc6fa52f8092d0f7"
 
 
 def _load_dashboard_module(tmp_path: Path):
