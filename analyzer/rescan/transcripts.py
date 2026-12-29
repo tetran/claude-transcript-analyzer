@@ -298,6 +298,19 @@ def _find_transcript_files(
     ]
 
 
+# Claude Code が上書きや削除の代わりに残した、同じ session の以前の transcript
+# (`<session>.orphaned-<timestamp>-<suffix>.jsonl`)
+_SET_ASIDE_MARK = ".orphaned-"
+
+
+def _is_set_aside(path: Path) -> bool:
+    return _SET_ASIDE_MARK in path.name
+
+
+def _session_id_from_filename(path: Path) -> str:
+    return path.stem.split(_SET_ASIDE_MARK, 1)[0]
+
+
 def _derive_session_metadata(path: Path) -> tuple[str, str]:
     """transcript file の最初の有効行から (cwd, timestamp) を返す。
 
@@ -402,7 +415,8 @@ def scan_assistant_usage_for_session(
 
     # per-subagent transcripts
     valid_agent_ids = derive_valid_agent_ids_from_transcript(main_transcript_path)
-    sa_dir = main_transcript_path.with_suffix("") / "subagents"
+    session_dir = main_transcript_path.with_name(_session_id_from_filename(main_transcript_path))
+    sa_dir = session_dir / "subagents"
     if os.path.isdir(sa_dir):  # Path.is_dir は、親を読めないと例外を上げる
         for sa_file in sorted(sa_dir.glob("agent-*.jsonl")):
             agent_id = agent_id_from_filename(sa_file)
@@ -443,14 +457,18 @@ def _fork_depth(path: Path) -> int:
 
 def scan_all(transcripts_dir: Path, unreadable: UnreadableFiles | None = None) -> list[dict]:
     unreadable = unreadable or UnreadableFiles()
-    # 写された履歴を元の session の記録として残すため、fork 元を先に読む
-    files = sorted(_find_transcript_files(transcripts_dir, unreadable), key=_fork_depth)
+    # 写された履歴を元の session の記録として残すため、fork 元を先に読む。退避された transcript は
+    # 後に読む: 途中で終わった tool の行を先に読むと、今の transcript にある完了済みの行が重複として飛ばされる
+    files = sorted(
+        _find_transcript_files(transcripts_dir, unreadable),
+        key=lambda path: (_fork_depth(path), _is_set_aside(path)),
+    )
     all_events = []
     seen_uuids: set[str] = set()
     for f in files:
         print(f"Scanning {f} ...", file=sys.stderr)
         all_events.extend(_scan_transcript_file(f, seen_uuids, unreadable))
-        session_id = f.stem
+        session_id = _session_id_from_filename(f)
         cwd, first_ts = _derive_session_metadata(f)
         project = _project_from_cwd(cwd) if cwd else ""
         if first_ts:

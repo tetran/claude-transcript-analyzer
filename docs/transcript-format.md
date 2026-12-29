@@ -44,6 +44,13 @@ Windows の実機では確かめていない。同じ規則なら `C:\Users\foo\
 
 Claude Code セッションごとに UUID 形式のファイルが1つ作られる。
 
+Claude Code は、上書きや削除をする代わりに、同じセッションの以前の transcript を別名で残すことがある（[公式の表](https://code.claude.com/docs/en/claude-directory#application-data)、2026-12-29 確認）。
+
+| ファイル名 | rescan での扱い |
+|---|---|
+| `<session-id>.orphaned-<timestamp>-<suffix>.jsonl` | 読む。`.orphaned-` より前を session ID とし、元のセッションの記録にまとめる (Issue #191) |
+| `<session-id>.jsonl.superseded-<timestamp>` | 読まない |
+
 ---
 
 ## レコードの基本形式
@@ -412,7 +419,7 @@ python3 scripts/rescan_transcripts.py --dry-run
 | `skill_tool` / `subagent_start` | `tool_use_id` | `tool_use` block の `id` |
 | `user_slash_command` | `prompt_id` | `turnPromptId`、無ければ `promptId` |
 | `assistant_usage` | `message_id` | `message.id` |
-| `session_start` | `session_id` | ファイル名 |
+| `session_start` | `session_id` | ファイル名（`.orphaned-` 以降を除く） |
 
 - 件数は 1 対 1 で突き合わせる。同じ skill の連続実行や、1 つの `prompt_id` で 2 回起動する `/a /a` はそれぞれ残る。
 - **ID の無い旧 event** は、同じ `session_id` の同じ名前と 1 件ずつ対応付ける。時刻は使わない。旧 event が二重に記録されている session では、記録漏れを足し損ねることがある (増やさない側に倒している)。
